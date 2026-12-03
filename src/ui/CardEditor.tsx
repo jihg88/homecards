@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import type { Card, CardTransform, NoteTypes, Tree } from '../core/model'
 import { FIELD_LABELS } from '../core/model'
-import { sortedNodes } from '../core/filter'
 import { htmlToMd, mdToHtml } from '../core/markdown'
 import RichTextEditor from './RichTextEditor'
 import DoodlePad from './DoodlePad'
+import Lightbox from './Lightbox'
+import PartitionPicker from './PartitionPicker'
 
 interface Props {
   card: Card
@@ -29,6 +30,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
   const [showAdvanced, setShowAdvanced] = useState(Boolean(card.transform))
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [doodleTarget, setDoodleTarget] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const noteType = noteTypes.types.find((t) => t.id === draft.type) ?? noteTypes.types[0]
@@ -121,10 +123,9 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
           </select>
         </label>
         <label>所属分区
-          <select value={draft.partition ?? ''} onChange={(e) => setDraft({ ...draft, partition: e.target.value || null })}>
-            <option value="">未分区</option>
-            {sortedNodes(tree).map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
-          </select>
+          <button className="btn" style={{ textAlign: 'left', minHeight: 38 }} onClick={() => setPickerOpen(true)}>
+            📁 {draft.partition ? (tree.nodes.find((n) => n.id === draft.partition)?.name ?? draft.partition) : '未分区'} ▾
+          </button>
         </label>
         <label>标签（空格或逗号分隔，可多个）
           <input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="如：数学 易错 分数" style={{ padding: 7, border: '1px solid var(--border)', borderRadius: 6, minWidth: 220 }} />
@@ -233,11 +234,15 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
         <button className="btn primary" onClick={save}>保存</button>
       </div>
 
-      {lightbox && (
-        <div className="lightbox" onClick={() => setLightbox(null)}>
-          <img src={lightbox} alt="大图预览" />
-          <div className="hint" style={{ color: '#fff' }}>点击任意处关闭</div>
-        </div>
+      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
+
+      {pickerOpen && (
+        <PartitionPicker
+          tree={tree}
+          value={draft.partition ?? null}
+          onConfirm={(id) => { setDraft((d) => ({ ...d, partition: id })); setPickerOpen(false) }}
+          onClose={() => setPickerOpen(false)}
+        />
       )}
 
       {doodleTarget && assetUrls[doodleTarget] && (

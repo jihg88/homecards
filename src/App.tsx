@@ -51,6 +51,7 @@ export default function App() {
   const [userId, setUserId] = useState('u-default')
   const [users, setUsers] = useState<UserInfo[]>([])
   const [userOpen, setUserOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const deviceId = useMemo(() => {
     let id = localStorage.getItem('hc:deviceId')
@@ -168,6 +169,7 @@ export default function App() {
     setFilterCardIds(null)
     setFilterTags(null)
     setView('browse')
+    setSidebarOpen(false)
   }
 
   const scopeLabel = filterCardIds
@@ -446,6 +448,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
+        <button className="btn menu-btn" title="展开/收起知识分区" onClick={() => setSidebarOpen((v) => !v)}>☰</button>
         <span className="logo">HomeCards <small>家庭卡片库</small></span>
         {storage.kind === 'browser' ? (
           <span className="vault-path preview-badge" title="浏览器预览模式：数据存在本浏览器的 localStorage 中，不会写入任何文件夹。正式使用请装桌面版或 APK。">
@@ -474,11 +477,13 @@ export default function App() {
       </header>
 
       <div className="main">
+        {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
         <DeckTree
           tree={data.tree}
           cards={data.cards}
           selectedId={selectedNode}
           filterActive={hasActiveFilter}
+          mobileOpen={sidebarOpen}
           onSelect={selectNode}
           onForceSelect={forceSelectNode}
           onAddChild={addChild}

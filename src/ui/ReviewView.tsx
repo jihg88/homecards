@@ -3,6 +3,7 @@ import type { Card, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
 import { resolveHtml } from '../storage/vault'
+import Lightbox from './Lightbox'
 
 interface Props {
   queue: Card[]
@@ -141,12 +142,7 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }:
           ))}
         </div>
       )}
-      {lightbox && (
-        <div className="lightbox" onClick={() => setLightbox(null)}>
-          <img src={lightbox} alt="大图预览" />
-          <div className="hint" style={{ color: '#fff' }}>点击任意处关闭</div>
-        </div>
-      )}
+      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
     </div>
   )
 }

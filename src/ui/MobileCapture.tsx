@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import type { Card, NoteTypes, Tree } from '../core/model'
-import { sortedNodes } from '../core/filter'
 import ImageCropper from './ImageCropper'
+import Lightbox from './Lightbox'
+import PartitionPicker from './PartitionPicker'
 
 interface Props {
   tree: Tree
@@ -26,6 +27,8 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
   const [frontImg, setFrontImg] = useState<string | null>(null)
   const [backImg, setBackImg] = useState<string | null>(null)
   const [cropping, setCropping] = useState<{ side: Side; src: string } | null>(null)
+  const [lightbox, setLightbox] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const inputs = useRef<Record<Side, HTMLInputElement | null>>({ front: null, back: null })
@@ -98,10 +101,9 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
           </div>
           <div>
             <label className="field-label">所属分区（自动记住上次位置）</label>
-            <select value={partition} onChange={(e) => changePartition(e.target.value)} style={{ padding: 9, width: '100%' }}>
-              <option value="">未分区</option>
-              {sortedNodes(tree).map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
-            </select>
+            <button className="btn" style={{ width: '100%', textAlign: 'left', minHeight: 42 }} onClick={() => setPickerOpen(true)}>
+              📁 {partition ? partitionName(tree, partition) : '未分区'} ▾
+            </button>
           </div>
         </div>
 
@@ -127,7 +129,7 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
             />
             {(side === 'front' ? frontImg : backImg) ? (
               <div>
-                <img src={side === 'front' ? frontImg! : backImg!} alt="预览" className="capture-preview" />
+                <img src={side === 'front' ? frontImg! : backImg!} alt="预览" className="capture-preview" style={{ cursor: 'zoom-in' }} onClick={() => setLightbox(side === 'front' ? frontImg! : backImg!)} />
                 <button className="btn sm" style={{ marginTop: 6 }} onClick={() => inputs.current[side]?.click()}>重新拍照 / 换图</button>
               </div>
             ) : (
@@ -145,8 +147,21 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
       </div>
 
       {cropping && <ImageCropper src={cropping.src} onCrop={applyCrop} onCancel={() => setCropping(null)} />}
+      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
+      {pickerOpen && (
+        <PartitionPicker
+          tree={tree}
+          value={partition || null}
+          onConfirm={(id) => { changePartition(id ?? ''); setPickerOpen(false) }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   )
+}
+
+function partitionName(tree: { nodes: { id: string; name: string }[] }, id: string): string {
+  return tree.nodes.find((n) => n.id === id)?.name ?? id
 }
 
 function escapeHtml(s: string): string {

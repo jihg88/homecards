@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Card, NoteType } from '../core/model'
 import { resolveHtml } from '../storage/vault'
+import Lightbox from './Lightbox'
 
 interface Props {
   card: Card
@@ -60,12 +61,7 @@ export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite
           <button className="btn primary" onClick={() => onEdit(card)}>编辑</button>
         </div>
       </div>
-      {lightbox && (
-        <div className="lightbox" onClick={() => setLightbox(null)}>
-          <img src={lightbox} alt="大图预览" />
-          <div className="hint" style={{ color: '#fff' }}>点击任意处关闭</div>
-        </div>
-      )}
+      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
     </div>
   )
 }

@@ -9,6 +9,8 @@ interface Props {
   cards: Card[]
   selectedId: string | null
   filterActive: boolean
+  mobileOpen?: boolean
+  onCloseMobile?: () => void
   onSelect: (id: string | null) => void
   onForceSelect: (id: string | null) => void
   onAddChild: (parentId: string | null) => void
@@ -25,8 +27,8 @@ function buildRows(tree: Tree, parentId: string | null, depth: number): Row[] {
 }
 
 export default function DeckTree({
-  tree, cards, selectedId, filterActive, onSelect, onForceSelect,
-  onAddChild, onRename, onReparent, onDelete,
+  tree, cards, selectedId, filterActive, mobileOpen, onCloseMobile,
+  onSelect, onForceSelect, onAddChild, onRename, onReparent, onDelete,
 }: Props) {
   const dialog = useDialog()
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(tree.nodes.map((n) => n.id)))
@@ -89,11 +91,12 @@ export default function DeckTree({
   const excluded = reparenting ? new Set(descendantsOf(tree, reparenting.id)) : new Set<string>()
 
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
       <div className="sidebar-head">
         <strong>知识分区</strong>
         <div className="spacer" />
         <button className="icon-btn" title="新建根分区" onClick={() => onAddChild(null)}>＋</button>
+        <button className="icon-btn sidebar-close" title="收起" onClick={onCloseMobile}>✕</button>
       </div>
       <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)' }}>
         <input
