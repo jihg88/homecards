@@ -1,12 +1,14 @@
 import { useRef, useState } from 'react'
-import type { Card, Tree } from '../core/model'
+import type { Card, NoteTypes, Tree } from '../core/model'
 import { sortedNodes } from '../core/filter'
 import ImageCropper from './ImageCropper'
 
 interface Props {
   tree: Tree
+  noteTypes: NoteTypes
   lastPartition: string | null
   onSave: (draft: {
+    type: string
     frontHtml: string; backHtml: string; partition: string | null
     favorite: boolean; inReview: boolean
     images: { dataUrl: string; side: 'front' | 'back' }[]
@@ -16,7 +18,8 @@ interface Props {
 
 type Side = 'front' | 'back'
 
-export default function MobileCapture({ tree, lastPartition, onSave, onCancel }: Props) {
+export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, onCancel }: Props) {
+  const [type, setType] = useState('standard')
   const [partition, setPartition] = useState<string>(lastPartition ?? '')
   const [frontText, setFrontText] = useState('')
   const [backText, setBackText] = useState('')
@@ -67,7 +70,7 @@ export default function MobileCapture({ tree, lastPartition, onSave, onCancel }:
         images.push({ dataUrl: backImg, side: 'back' })
       }
       await onSave({
-        frontHtml, backHtml, partition: partition || null,
+        type, frontHtml, backHtml, partition: partition || null,
         favorite: false, inReview: false, images,
       })
     } catch (e) {
@@ -86,11 +89,21 @@ export default function MobileCapture({ tree, lastPartition, onSave, onCancel }:
       </div>
 
       <div className="capture-form">
-        <label className="field-label">所属分区（自动记住上次位置）</label>
-        <select value={partition} onChange={(e) => changePartition(e.target.value)} style={{ padding: 9, width: '100%', marginBottom: 18 }}>
-          <option value="">未分区</option>
-          {sortedNodes(tree).map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
-        </select>
+        <div className="capture-row">
+          <div>
+            <label className="field-label">牌组类型</label>
+            <select value={type} onChange={(e) => setType(e.target.value)} style={{ padding: 9, width: '100%' }}>
+              {noteTypes.types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="field-label">所属分区（自动记住上次位置）</label>
+            <select value={partition} onChange={(e) => changePartition(e.target.value)} style={{ padding: 9, width: '100%' }}>
+              <option value="">未分区</option>
+              {sortedNodes(tree).map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
+            </select>
+          </div>
+        </div>
 
         {(['front', 'back'] as Side[]).map((side) => (
           <div className="field" key={side}>

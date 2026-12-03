@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { Card, CardTransform, NoteTypes, Tree } from '../core/model'
 import { FIELD_LABELS } from '../core/model'
 import { sortedNodes } from '../core/filter'
+import { htmlToMd, mdToHtml } from '../core/markdown'
 import RichTextEditor from './RichTextEditor'
 
 interface Props {
@@ -14,12 +15,15 @@ interface Props {
   onUploadImage: (file: File) => Promise<string>
 }
 
+type Syntax = 'html' | 'md'
+interface SourceMode { field: string; syntax: Syntax }
+
 export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, onCancel, onUploadImage }: Props) {
   const [draft, setDraft] = useState<Card>({ ...card, tags: card.tags ?? [] })
   const [activeField, setActiveField] = useState<string>('front')
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
-  const [sourceMode, setSourceMode] = useState<string | null>(null)
+  const [sourceMode, setSourceMode] = useState<SourceMode | null>(null)
   const [tagText, setTagText] = useState((card.tags ?? []).join(' '))
   const [showAdvanced, setShowAdvanced] = useState(Boolean(card.transform))
   const [lightbox, setLightbox] = useState<string | null>(null)
@@ -28,13 +32,26 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
   const noteType = noteTypes.types.find((t) => t.id === draft.type) ?? noteTypes.types[0]
   const fields: string[] = noteType?.fields ?? ['front', 'back', 'remark']
 
-  const setField = (key: string, html: string) => setDraft((d) => ({ ...d, [key]: html }))
+  const setField = (key: string, text: string) => setDraft((d) => ({ ...d, [key]: text }))
+
+  const openSource = (field: string, syntax: Syntax) => setSourceMode({ field, syntax })
+
+  const switchSyntax = (next: Syntax) => {
+    if (!sourceMode) return
+    const current = (draft[sourceMode.field as keyof Card] as string) || ''
+    const converted = next === 'md' ? htmlToMd(current) : mdToHtml(current)
+    setField(sourceMode.field, converted)
+    setSourceMode({ ...sourceMode, syntax: next })
+  }
 
   const appendImageToField = (path: string) => {
     setDraft((d) => {
       const key = activeField as 'front' | 'back' | 'remark'
       const current = (d[key] as string) || ''
-      return { ...d, [key]: `${current}<p><img src="${path}" style="max-width:100%;height:auto"></p>`, images: [...d.images, path] }
+      const content = sourceMode?.syntax === 'md' && sourceMode.field === key
+        ? `![](${path})\n`
+        : `<p><img src="${path}" style="max-width:100%;height:auto"></p>`
+      return { ...d, [key]: `${current}${content}`, images: [...d.images, path] }
     })
   }
 
@@ -42,7 +59,9 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
     setDraft((d) => {
       const next = { ...d, images: d.images.filter((p) => p !== path) }
       for (const key of ['front', 'back', 'remark'] as const) {
-        next[key] = (next[key] as string).replace(new RegExp(`<p><img src="${path}"[^>]*></p>`, 'g'), '')
+        next[key] = (next[key] as string)
+          .replace(new RegExp(`<p><img src="${path}"[^>]*></p>`, 'g'), '')
+          .replace(new RegExp(`!\\[[^\\]]*\\]\\(${path}\\)`, 'g'), '')
       }
       return next
     })
@@ -64,12 +83,16 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
   }
 
   const save = () => {
-    if (!(draft.front || '').replace(/<[^>]*>/g, '').trim() && draft.images.length === 0) {
+    const tags = [...new Set(tagText.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean))]
+    const next: Card = { ...draft, tags }
+    // 源码模式停留在 MD 时，保存前转成 HTML，保证阅读/复习端正常渲染
+    if (sourceMode?.syntax === 'md') {
+      next[sourceMode.field as 'front' | 'back' | 'remark'] = mdToHtml((next[sourceMode.field as keyof Card] as string) || '')
+    }
+    if (!(next.front || '').replace(/<[^>]*>/g, '').trim() && next.images.length === 0) {
       setError('正面内容不能为空')
       return
     }
-    const tags = [...new Set(tagText.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean))]
-    const next: Card = { ...draft, tags }
     if (!next.transform || Object.values(next.transform).every((v) => !v)) delete next.transform
     onSave(next)
   }
@@ -101,17 +124,34 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
         <div className="field" key={`${card.id}-${field}`}>
           <div className="field-label">
             {FIELD_LABELS[field] ?? field}
-            <button className="btn sm ghost" title="查看/编辑 HTML 源码，便于高级格式微调" onClick={() => setSourceMode(sourceMode === field ? null : field)}>
-              {sourceMode === field ? '返回可视化' : '</> 源码'}
-            </button>
+            {sourceMode?.field !== field ? (
+              <span className="source-switch">
+                <button className="btn sm ghost" title="查看/编辑 HTML 源码" onClick={() => openSource(field, 'html')}>HTML</button>
+                <button className="btn sm ghost" title="粘贴 Markdown 文本（方便 OCR 结果导入）" onClick={() => openSource(field, 'md')}>MD</button>
+              </span>
+            ) : (
+              <span className="source-switch">
+                <button className={`btn sm ${sourceMode.syntax === 'html' ? 'primary' : 'ghost'}`} onClick={() => switchSyntax('html')}>HTML</button>
+                <button className={`btn sm ${sourceMode.syntax === 'md' ? 'primary' : 'ghost'}`} onClick={() => switchSyntax('md')}>MD</button>
+                <button className="btn sm ghost" onClick={() => setSourceMode(null)}>返回可视化</button>
+              </span>
+            )}
           </div>
-          {sourceMode === field ? (
-            <textarea
-              value={(draft[field as keyof Card] as string) || ''}
-              onChange={(e) => setField(field, e.target.value)}
-              spellCheck={false}
-              style={{ width: '100%', minHeight: 120, fontFamily: 'monospace', fontSize: 12, padding: 10, border: '1px solid var(--border)', borderRadius: 6 }}
-            />
+          {sourceMode?.field === field ? (
+            <>
+              <textarea
+                value={(draft[sourceMode.field as keyof Card] as string) || ''}
+                onChange={(e) => setField(sourceMode.field, e.target.value)}
+                spellCheck={false}
+                placeholder={sourceMode.syntax === 'md' ? '可直接粘贴 OCR 识别的 Markdown 文本…' : 'HTML 源码'}
+                style={{ width: '100%', minHeight: 150, fontFamily: 'monospace', fontSize: 12, padding: 10, border: '1px solid var(--border)', borderRadius: 6 }}
+              />
+              <p className="hint" style={{ margin: '4px 0 0' }}>
+                {sourceMode.syntax === 'md'
+                  ? '支持 # 标题、- 列表、**粗体**、*斜体*、`代码`、![图](assets/xxx.webp)，保存时自动转 HTML。'
+                  : '直接编辑 HTML；切换到 MD 可自动转换。'}
+              </p>
+            </>
           ) : (
             <RichTextEditor
               value={(draft[field as keyof Card] as string) || ''}

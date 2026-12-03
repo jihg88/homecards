@@ -18,10 +18,12 @@ import QuickReviewView from './ui/QuickReviewView'
 import FilterDialog, { type FilterResult } from './ui/FilterDialog'
 import SettingsPanel from './ui/SettingsPanel'
 import MobileCapture from './ui/MobileCapture'
+import { useDialog } from './ui/Dialogs'
 
 type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile'
 
 export default function App() {
+  const dialog = useDialog()
   const [storage] = useState(() => getStorage())
   const [vaultPath, setVaultPathState] = useState<string | null>(null)
   const [data, setData] = useState<VaultData | null>(null)
@@ -140,9 +142,10 @@ export default function App() {
     doSelectNode(id)
   }
 
-  const forceSelectNode = (id: string | null) => {
+  const forceSelectNode = async (id: string | null) => {
     if (hasActiveFilter && data?.settings.confirmClearFilter) {
-      if (!window.confirm('切换到该分区会放弃当前高级筛选范围，确定继续？')) return
+      const ok = await dialog.confirm('切换到该分区会放弃当前高级筛选范围，确定继续？', '放弃当前筛选')
+      if (!ok) return
     }
     doSelectNode(id)
   }
@@ -241,7 +244,7 @@ export default function App() {
 
   const addChild = async (parentId: string | null) => {
     if (!data || !vaultPath) return
-    const name = window.prompt('新分区名称')
+    const name = await dialog.prompt('新分区名称')
     if (!name?.trim()) return
     const node: TreeNode = {
       id: uid('n'), parent: parentId, name: name.trim(),
@@ -295,6 +298,7 @@ export default function App() {
   }
 
   const saveMobileCard = async (draft: {
+    type: string
     frontHtml: string; backHtml: string; partition: string | null
     favorite: boolean; inReview: boolean
     images: { dataUrl: string; side: 'front' | 'back' }[]
@@ -312,7 +316,7 @@ export default function App() {
       backHtml = backHtml.replace(`__IMG${i}__`, path)
     }
     const card: Card = {
-      ...makeCard(data.noteTypes.types[0]?.id ?? 'standard', draft.partition, deviceId),
+      ...makeCard(draft.type ?? 'standard', draft.partition, deviceId),
       front: frontHtml, back: backHtml, remark: '', images: imagePaths,
       favorite: draft.favorite, inReview: draft.inReview,
     }
@@ -411,7 +415,15 @@ export default function App() {
               onToggleFavorite={toggleFavorite}
               onToggleReview={toggleReview}
               onEdit={(c) => { setEditingCard(c); setDetailCard(null); setView('editor') }}
-              onDelete={async (c) => { await deleteCard(storage, vaultPath, c.id); await reload(vaultPath) }}
+              onDelete={async (c) => {
+                try {
+                  await deleteCard(storage, vaultPath, c.id)
+                  await reload(vaultPath)
+                  notify('卡片已删除')
+                } catch (e) {
+                  notify(`删除失败：${e instanceof Error ? e.message : String(e)}`)
+                }
+              }}
               onBatchFavorite={batchFavorite}
               onBatchReview={batchReview}
               onBatchTag={batchTag}
@@ -445,6 +457,7 @@ export default function App() {
           {view === 'mobile' && (
             <MobileCapture
               tree={data.tree}
+              noteTypes={data.noteTypes}
               lastPartition={localStorage.getItem('hc:lastPartition')}
               onSave={saveMobileCard}
               onCancel={() => setView('browse')}

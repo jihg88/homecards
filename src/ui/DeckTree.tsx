@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Card, Tree, TreeNode } from '../core/model'
 import { countForNode, descendantsOf, dueCountForNode, partitionChain, sortedNodes } from '../core/filter'
 import { todayStr } from '../core/model'
+import { useDialog } from './Dialogs'
 
 interface Props {
   tree: Tree
@@ -27,6 +28,7 @@ export default function DeckTree({
   tree, cards, selectedId, filterActive, onSelect, onForceSelect,
   onAddChild, onRename, onReparent, onDelete,
 }: Props) {
+  const dialog = useDialog()
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(tree.nodes.map((n) => n.id)))
   const [reparenting, setReparenting] = useState<TreeNode | null>(null)
   const [newParent, setNewParent] = useState<string>('')
@@ -71,6 +73,19 @@ export default function DeckTree({
     setReparenting(null)
   }
 
+  const rename = async (node: TreeNode) => {
+    const name = await dialog.prompt('分区新名称', node.name)
+    if (name && name.trim()) onRename(node, name.trim())
+  }
+
+  const remove = async (node: TreeNode) => {
+    const ok = await dialog.confirm(
+      `删除分区「${node.name}」及其子分区？卡片不会被删除，会变为“未分区”。`,
+      '删除分区',
+    )
+    if (ok) onDelete(node)
+  }
+
   const excluded = reparenting ? new Set(descendantsOf(tree, reparenting.id)) : new Set<string>()
 
   return (
@@ -88,12 +103,14 @@ export default function DeckTree({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {filterActive && <div className="hint" style={{ marginTop: 6, color: '#92400e' }}>高级筛选生效中：双击分区可强制跳转</div>}
+        {filterActive && (
+          <div className="filter-notice">高级筛选生效中：双击分区或点行尾「跳转」切换</div>
+        )}
       </div>
       <div className="tree">
         {!q && (
           <div
-            className={`tree-row ${selectedId === null ? 'active' : ''}`}
+            className={`tree-row ${selectedId === null ? 'active' : ''} ${filterActive ? 'filter-active' : ''}`}
             onClick={() => onSelect(null)}
             onDoubleClick={() => onForceSelect(null)}
           >
@@ -109,7 +126,7 @@ export default function DeckTree({
           return (
             <div
               key={node.id}
-              className={`tree-row ${selectedId === node.id ? 'active' : ''}`}
+              className={`tree-row ${selectedId === node.id ? 'active' : ''} ${filterActive ? 'filter-active' : ''}`}
               style={{ paddingLeft: 6 + depth * 17 }}
               onClick={() => onSelect(node.id)}
               onDoubleClick={() => onForceSelect(node.id)}
@@ -126,17 +143,12 @@ export default function DeckTree({
               )}
               <span className="tree-actions" onClick={(e) => e.stopPropagation()}>
                 {filterActive && (
-                  <button className="icon-btn" title="强制跳转到该分区并清除筛选" onClick={() => onForceSelect(node.id)}>↪</button>
+                  <button className="btn sm jump-btn" title="强制跳转到该分区并清除筛选" onClick={() => onForceSelect(node.id)}>↪ 跳转</button>
                 )}
                 <button className="icon-btn" title="新建子分区" onClick={() => onAddChild(node.id)}>＋</button>
-                <button className="icon-btn" title="重命名" onClick={() => {
-                  const name = window.prompt('分区新名称', node.name)
-                  if (name && name.trim()) onRename(node, name.trim())
-                }}>✎</button>
+                <button className="icon-btn" title="重命名" onClick={() => rename(node)}>✎</button>
                 <button className="icon-btn" title="改归属（搬家）" onClick={() => openReparent(node)}>⇄</button>
-                <button className="icon-btn" title="删除分区" onClick={() => {
-                  if (window.confirm(`删除分区「${node.name}」及其子分区？卡片不会被删除，会变为“未分区”。`)) onDelete(node)
-                }}>🗑</button>
+                <button className="icon-btn" title="删除分区" onClick={() => remove(node)}>🗑</button>
               </span>
             </div>
           )

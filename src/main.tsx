@@ -1,5 +1,10 @@
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { DialogProvider } from './ui/Dialogs'
 import './styles.css'
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <DialogProvider>
+    <App />
+  </DialogProvider>,
+)

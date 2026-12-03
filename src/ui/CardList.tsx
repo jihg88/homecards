@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Card, Tree } from '../core/model'
 import { isDue, partitionChain } from '../core/filter'
 import { todayStr } from '../core/model'
+import { useDialog } from './Dialogs'
 
 interface Props {
   cards: Card[]
@@ -32,6 +33,7 @@ export default function CardList({
   cards, allCards, tree, assetUrls, title, scopeLabel, onClearScope,
   onOpen, onToggleFavorite, onToggleReview, onEdit, onDelete, onBatchFavorite, onBatchReview, onBatchTag, onBatchDelete,
 }: Props) {
+  const dialog = useDialog()
   const [batch, setBatch] = useState(false)
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [tagInput, setTagInput] = useState('')
@@ -48,6 +50,18 @@ export default function CardList({
   }
 
   const selected = allCards.filter((c) => checked.has(c.id))
+
+  const batchDelete = async () => {
+    const ok = await dialog.confirm(`确定删除选中的 ${selected.length} 张卡片？此操作不可撤销。`, '批量删除')
+    if (!ok) return
+    onBatchDelete(selected)
+    setChecked(new Set())
+  }
+
+  const deleteOne = async (card: Card) => {
+    const ok = await dialog.confirm('删除这张卡片？此操作不可撤销。', '删除卡片')
+    if (ok) onDelete(card)
+  }
 
   return (
     <div>
@@ -76,9 +90,7 @@ export default function CardList({
             <button className="btn sm" disabled={!tagInput.trim()} onClick={() => { onBatchTag(selected, tagInput, true); setTagInput('') }}>加标签</button>
             <button className="btn sm" disabled={!tagInput.trim()} onClick={() => { onBatchTag(selected, tagInput, false); setTagInput('') }}>移除</button>
           </span>
-          <button className="btn sm danger" onClick={() => {
-            if (window.confirm(`确定删除选中的 ${selected.length} 张卡片？`)) { onBatchDelete(selected); setChecked(new Set()) }
-          }}>批量删除</button>
+          <button className="btn sm danger" onClick={batchDelete}>批量删除</button>
         </div>
       )}
 
@@ -116,7 +128,7 @@ export default function CardList({
                   </div>
                 </div>
                 <button className="btn sm" onClick={(e) => { e.stopPropagation(); onEdit(card) }}>编辑</button>
-                <button className="icon-btn" title="删除卡片" onClick={(e) => { e.stopPropagation(); if (window.confirm('删除这张卡片？')) onDelete(card) }}>🗑</button>
+                <button className="icon-btn" title="删除卡片" onClick={(e) => { e.stopPropagation(); deleteOne(card) }}>🗑</button>
               </div>
             )
           })}

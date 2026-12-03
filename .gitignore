@@ -3,3 +3,12 @@ dist/
 *.log
 .DS_Store
 .vite/
+release/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.idea/
+android/app/src/main/assets/public/
+*.iml
