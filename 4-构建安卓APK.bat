@@ -1,15 +1,24 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+set "NODE_OPTIONS="
 echo.
 echo  ====================================
 echo   构建 Android APK
 echo  ====================================
 echo.
 
+rem Capacitor 8 需要 JDK 21 + Android SDK 36
+if exist "D:\Android\jdk-21\jdk-21.0.13.1+2\bin\java.exe" (
+  set "JAVA_HOME=D:\Android\jdk-21\jdk-21.0.13.1+2"
+  echo [环境] 使用 JDK 21: %JAVA_HOME%
+) else (
+  echo [提示] 未找到 JDK 21，使用当前 JAVA_HOME=%JAVA_HOME%
+)
+
 where java >nul 2>nul
 if errorlevel 1 (
-  echo [错误] 没有检测到 Java JDK 17。请先安装并配置 JAVA_HOME。
+  echo [错误] 没有检测到 Java JDK。请先安装 JDK 21。
   pause
   exit /b 1
 )
@@ -37,6 +46,7 @@ if errorlevel 1 (
 ) else (
   echo.
   echo [完成] APK 在 android\app\build\outputs\apk\debug 文件夹里。
+  echo 也可从 E:\AI工作区\03_产出 取用已构建版本。
 )
 echo.
 pause

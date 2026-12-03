@@ -31,7 +31,9 @@
 
 ### 方式三：Android APK
 
-到 GitHub Releases 下载 APK 安装。也可在本机运行 `4-构建安卓APK.bat` 自行构建（需要 JDK 17 + Android SDK）。
+到 GitHub Releases 下载 APK 安装。也可在本机运行 `4-构建安卓APK.bat` 自行构建。
+
+构建环境：**JDK 21** + **Android SDK Platform 36 / Build Tools 36**。脚本会自动使用 `D:\Android\jdk-21\jdk-21.0.13.1+2`（如果按此路径安装），否则用系统 `JAVA_HOME`。首次构建需要下载 Gradle 分发包，建议提前把 `gradle-8.14.3-all.zip` 放进 Gradle wrapper 缓存目录以加速。
 
 ## 数据存在哪里
 
@@ -74,7 +76,7 @@ npm run pack:win
 npm run apk:build
 ```
 
-产物在 `android/app/build/outputs/apk/debug/app-debug.apk`。
+产物在 `android/app/build/outputs/apk/debug/app-debug.apk`，并会复制到 `E:\AI工作区\03_产出` 供交付。
 
 ### 发布新版本（GitHub）
 
