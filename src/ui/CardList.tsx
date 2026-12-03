@@ -1,0 +1,110 @@
+import { useState } from 'react'
+import type { Card, Tree } from '../core/model'
+import { isDue } from '../core/filter'
+import { todayStr } from '../core/model'
+
+interface Props {
+  cards: Card[]
+  allCards: Card[]
+  tree: Tree
+  assetUrls: Record<string, string>
+  title: string
+  scopeLabel: string | null
+  onClearScope: () => void
+  onOpen: (card: Card) => void
+  onToggleFavorite: (card: Card) => void
+  onEdit: (card: Card) => void
+  onDelete: (card: Card) => void
+  onBatchFavorite: (cards: Card[], favorite: boolean) => void
+  onBatchDelete: (cards: Card[]) => void
+}
+
+function stripHtml(html: string): string {
+  const d = document.createElement('div')
+  d.innerHTML = html
+  return (d.textContent || '').replace(/\s+/g, ' ').trim()
+}
+
+function partitionName(tree: Tree, id: string | null): string {
+  if (!id) return '未分区'
+  return tree.nodes.find((n) => n.id === id)?.name ?? '未分区'
+}
+
+export default function CardList({
+  cards, allCards, tree, assetUrls, title, scopeLabel, onClearScope,
+  onOpen, onToggleFavorite, onEdit, onDelete, onBatchFavorite, onBatchDelete,
+}: Props) {
+  const [batch, setBatch] = useState(false)
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const today = todayStr()
+  const dueCount = cards.filter((c) => isDue(c, today)).length
+
+  const toggleCheck = (id: string) => {
+    setChecked((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const selected = allCards.filter((c) => checked.has(c.id))
+
+  return (
+    <div>
+      <div className="content-head">
+        <span className="crumb">{title}</span>
+        <span className="substat">共 {cards.length} 张 · 今日任务 {dueCount} 张</span>
+        {scopeLabel && <span className="scope-tag">已筛选：{scopeLabel} <button className="icon-btn" onClick={onClearScope}>✕</button></span>}
+        <div className="spacer" />
+        <button className="btn sm" onClick={() => { setBatch(!batch); setChecked(new Set()) }}>{batch ? '退出批量' : '批量操作'}</button>
+      </div>
+
+      {batch && selected.length > 0 && (
+        <div className="content-head">
+          <span className="substat">已选 {selected.length} 张</span>
+          <button className="btn sm" onClick={() => onBatchFavorite(selected, true)}>批量收藏</button>
+          <button className="btn sm" onClick={() => onBatchFavorite(selected, false)}>取消收藏</button>
+          <button className="btn sm danger" onClick={() => {
+            if (window.confirm(`确定删除选中的 ${selected.length} 张卡片？`)) onBatchDelete(selected)
+          }}>批量删除</button>
+        </div>
+      )}
+
+      {cards.length === 0 ? (
+        <div className="empty">这里还没有卡片。<br />点右上角「新增卡片」开始录入。</div>
+      ) : (
+        <div className="card-table">
+          {cards.map((card) => {
+            const thumb = card.images[0] ? assetUrls[card.images[0]] : null
+            const due = isDue(card, today)
+            return (
+              <div className="card-row" key={card.id} onClick={() => batch ? toggleCheck(card.id) : onOpen(card)}>
+                {batch && (
+                  <input type="checkbox" checked={checked.has(card.id)} onChange={() => toggleCheck(card.id)} onClick={(e) => e.stopPropagation()} />
+                )}
+                <button
+                  className={`fav ${card.favorite ? 'on' : ''}`}
+                  title={card.favorite ? '取消收藏' : '收藏（加入复习池）'}
+                  onClick={(e) => { e.stopPropagation(); onToggleFavorite(card) }}
+                >{card.favorite ? '★' : '☆'}</button>
+                {thumb && <img className="card-thumb" src={thumb} alt="" />}
+                <div className="card-main">
+                  <div className="card-preview">{stripHtml(card.front) || '（空白卡片）'}</div>
+                  <div className="card-meta">
+                    <span>{partitionName(tree, card.partition)}</span>
+                    <span>{card.type}</span>
+                    {due && <span style={{ color: '#b45309' }}><span className="due-dot" />今日待复习</span>}
+                    <span>到期 {card.sched.due}</span>
+                  </div>
+                </div>
+                <button className="btn sm" onClick={(e) => { e.stopPropagation(); onEdit(card) }}>编辑</button>
+                <button className="icon-btn" title="删除" onClick={(e) => { e.stopPropagation(); if (window.confirm('删除这张卡片？')) onDelete(card) }}>🗑</button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,127 @@
+import { useState } from 'react'
+import type { Card, Tree, TreeNode } from '../core/model'
+import { countForNode, dueCountForNode, sortedNodes } from '../core/filter'
+import { descendantsOf } from '../core/filter'
+import { todayStr } from '../core/model'
+
+interface Props {
+  tree: Tree
+  cards: Card[]
+  selectedId: string | null
+  onSelect: (id: string | null) => void
+  onAddChild: (parentId: string | null) => void
+  onRename: (node: TreeNode, name: string) => void
+  onReparent: (node: TreeNode, parentId: string | null) => void
+  onDelete: (node: TreeNode) => void
+}
+
+interface Row { node: TreeNode; depth: number }
+
+function buildRows(tree: Tree, parentId: string | null, depth: number): Row[] {
+  const children = sortedNodes(tree).filter((n) => (n.parent ?? null) === parentId)
+  return children.flatMap((n) => [{ node: n, depth }, ...buildRows(tree, n.id, depth + 1)])
+}
+
+export default function DeckTree({ tree, cards, selectedId, onSelect, onAddChild, onRename, onReparent, onDelete }: Props) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(tree.nodes.map((n) => n.id)))
+  const [reparenting, setReparenting] = useState<TreeNode | null>(null)
+  const [newParent, setNewParent] = useState<string>('')
+  const rows = buildRows(tree, null, 0)
+  const today = todayStr()
+
+  const toggle = (id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const openReparent = (node: TreeNode) => {
+    setReparenting(node)
+    setNewParent(node.parent ?? '')
+  }
+
+  const confirmReparent = () => {
+    if (!reparenting) return
+    const parentId = newParent || null
+    if (parentId === reparenting.id) return
+    onReparent(reparenting, parentId)
+    setReparenting(null)
+  }
+
+  const excluded = reparenting ? new Set(descendantsOf(tree, reparenting.id)) : new Set<string>()
+
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-head">
+        <strong>知识分区</strong>
+        <div className="spacer" />
+        <button className="icon-btn" title="新建根分区" onClick={() => onAddChild(null)}>＋</button>
+      </div>
+      <div className="tree">
+        <div className={`tree-row ${selectedId === null ? 'active' : ''}`} onClick={() => onSelect(null)}>
+          <span className="tree-arrow" />
+          <span className="tree-name">全部卡片</span>
+          <span className="tree-count">{cards.length}</span>
+        </div>
+        {rows.map(({ node, depth }) => {
+          const hasChildren = tree.nodes.some((n) => n.parent === node.id)
+          const due = dueCountForNode(cards, tree, node.id, today)
+          const total = countForNode(cards, tree, node.id)
+          return (
+            <div
+              key={node.id}
+              className={`tree-row ${selectedId === node.id ? 'active' : ''}`}
+              style={{ paddingLeft: 6 + depth * 17 }}
+              onClick={() => onSelect(node.id)}
+            >
+              <span className="tree-arrow" onClick={(e) => { e.stopPropagation(); toggle(node.id) }}>
+                {hasChildren ? (expanded.has(node.id) ? '▼' : '▶') : '·'}
+              </span>
+              <span className="tree-name" title={node.name}>{node.name}</span>
+              {due > 0 ? (
+                <span className="tree-count due" title={`今日任务 ${due} 张`}>📌{due}</span>
+              ) : (
+                <span className="tree-count" title={`共 ${total} 张`}>{total}</span>
+              )}
+              <span className="tree-actions" onClick={(e) => e.stopPropagation()}>
+                <button className="icon-btn" title="新建子分区" onClick={() => onAddChild(node.id)}>＋</button>
+                <button className="icon-btn" title="重命名" onClick={() => {
+                  const name = window.prompt('分区新名称', node.name)
+                  if (name && name.trim()) onRename(node, name.trim())
+                }}>✎</button>
+                <button className="icon-btn" title="改归属（搬家）" onClick={() => openReparent(node)}>⇄</button>
+                <button className="icon-btn" title="删除分区" onClick={() => {
+                  if (window.confirm(`删除分区「${node.name}」及其子分区？卡片不会被删除，会变为“未分区”。`)) onDelete(node)
+                }}>🗑</button>
+              </span>
+            </div>
+          )
+        })}
+      </div>
+
+      {reparenting && (
+        <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setReparenting(null) }}>
+          <div className="modal" style={{ width: 420 }}>
+            <div className="modal-head">移动「{reparenting.name}」到…</div>
+            <div className="modal-body">
+              <select value={newParent} onChange={(e) => setNewParent(e.target.value)} style={{ width: '100%', padding: 8 }}>
+                <option value="">（根目录）</option>
+                {sortedNodes(tree).filter((n) => !excluded.has(n.id)).map((n) => (
+                  <option key={n.id} value={n.id}>{n.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="modal-foot">
+              <div className="spacer" />
+              <button className="btn" onClick={() => setReparenting(null)}>取消</button>
+              <button className="btn primary" onClick={confirmReparent}>移动</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </aside>
+  )
+}

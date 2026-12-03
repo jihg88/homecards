@@ -1,0 +1,151 @@
+// 存储适配层接口（交接指引 §3.6 / §7.3）：core 与 UI 只依赖此接口
+export interface VaultStorage {
+  readonly kind: 'electron' | 'browser'
+  list(dir: string): Promise<string[]>
+  read(path: string): Promise<string>
+  write(path: string, data: string): Promise<void>
+  append(path: string, line: string): Promise<void>
+  exists(path: string): Promise<boolean>
+  remove(path: string): Promise<void>
+  readBinary(path: string): Promise<string> // base64
+  writeBinary(path: string, base64: string): Promise<void>
+  selectVault(): Promise<string | null>
+  getVaultPath(): Promise<string | null>
+  setVaultPath(path: string): Promise<void>
+  openFolder(path: string): Promise<void>
+}
+
+export interface HomeCardsAPI {
+  selectVault(): Promise<string | null>
+  getVaultPath(): Promise<string | null>
+  setVaultPath(path: string): Promise<boolean>
+  list(dir: string): Promise<string[]>
+  read(path: string): Promise<string>
+  write(path: string, data: string): Promise<void>
+  append(path: string, line: string): Promise<void>
+  exists(path: string): Promise<boolean>
+  remove(path: string): Promise<void>
+  readBinary(path: string): Promise<string>
+  writeBinary(path: string, base64: string): Promise<void>
+  openFolder(path: string): Promise<void>
+}
+
+declare global {
+  interface Window {
+    homeCardsAPI?: HomeCardsAPI
+  }
+}
+
+/** 统一用正斜杠拼路径；Windows 的 Node fs 与浏览器 localStorage 都能接受 */
+export function join(...parts: string[]): string {
+  return parts
+    .map((p, i) => (i === 0 ? p.replace(/\\/g, '/').replace(/\/$/, '') : p.replace(/^\/+|\/+$/g, '')))
+    .filter(Boolean)
+    .join('/')
+}
+
+export function getStorage(): VaultStorage {
+  if (typeof window !== 'undefined' && window.homeCardsAPI) {
+    return new ElectronStorage()
+  }
+  return new BrowserStorage()
+}
+
+// —— Electron 实现 ——
+class ElectronStorage implements VaultStorage {
+  readonly kind = 'electron' as const
+  private api(): HomeCardsAPI {
+    if (!window.homeCardsAPI) throw new Error('Electron 桥接未就绪')
+    return window.homeCardsAPI
+  }
+  list(dir: string) { return this.api().list(dir) }
+  read(path: string) { return this.api().read(path) }
+  write(path: string, data: string) { return this.api().write(path, data) }
+  append(path: string, line: string) { return this.api().append(path, line) }
+  exists(path: string) { return this.api().exists(path) }
+  remove(path: string) { return this.api().remove(path) }
+  readBinary(path: string) { return this.api().readBinary(path) }
+  writeBinary(path: string, base64: string) { return this.api().writeBinary(path, base64) }
+  selectVault() { return this.api().selectVault() }
+  getVaultPath() { return this.api().getVaultPath() }
+  async setVaultPath(path: string) { await this.api().setVaultPath(path) }
+  openFolder(path: string) { return this.api().openFolder(path) }
+}
+
+// —— 浏览器降级实现（仅用于开发预览，不用于正式数据）——
+class BrowserStorage implements VaultStorage {
+  readonly kind = 'browser' as const
+  private static readonly INDEX = 'hc:__index'
+  private static readonly VAULT = 'hc:__vault'
+
+  private index(): Set<string> {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(BrowserStorage.INDEX) || '[]') as string[])
+    } catch {
+      return new Set()
+    }
+  }
+
+  private saveIndex(set: Set<string>) {
+    localStorage.setItem(BrowserStorage.INDEX, JSON.stringify([...set]))
+  }
+
+  async list(dir: string): Promise<string[]> {
+    const prefix = dir.replace(/\/$/, '') + '/'
+    const out = new Set<string>()
+    for (const p of this.index()) {
+      if (!p.startsWith(prefix)) continue
+      const rest = p.slice(prefix.length)
+      if (rest && !rest.includes('/')) out.add(rest)
+    }
+    return [...out]
+  }
+
+  async read(path: string): Promise<string> {
+    const v = localStorage.getItem(`hc:${path}`)
+    if (v === null) throw new Error(`文件不存在: ${path}`)
+    return v
+  }
+
+  async write(path: string, data: string): Promise<void> {
+    const idx = this.index()
+    idx.add(path)
+    this.saveIndex(idx)
+    localStorage.setItem(`hc:${path}`, data)
+  }
+
+  async append(path: string, line: string): Promise<void> {
+    const old = await this.exists(path) ? await this.read(path) : ''
+    await this.write(path, old + (old.endsWith('\n') || !old ? '' : '\n') + line + '\n')
+  }
+
+  async exists(path: string): Promise<boolean> {
+    return this.index().has(path)
+  }
+
+  async remove(path: string): Promise<void> {
+    const idx = this.index()
+    idx.delete(path)
+    this.saveIndex(idx)
+    localStorage.removeItem(`hc:${path}`)
+  }
+
+  async readBinary(path: string): Promise<string> { return this.read(path) }
+  async writeBinary(path: string, base64: string): Promise<void> { return this.write(path, base64) }
+
+  async selectVault(): Promise<string | null> {
+    return await this.getVaultPath()
+  }
+
+  async getVaultPath(): Promise<string | null> {
+    return localStorage.getItem(BrowserStorage.VAULT) || 'browser-vault'
+  }
+
+  async setVaultPath(path: string): Promise<void> {
+    localStorage.setItem(BrowserStorage.VAULT, path)
+  }
+
+  async openFolder(): Promise<void> {
+    alert('浏览器预览模式不支持打开本地文件夹，请使用 Electron 桌面版。')
+  }
+}
