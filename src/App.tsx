@@ -19,6 +19,11 @@ import FilterDialog, { type FilterResult } from './ui/FilterDialog'
 import SettingsPanel from './ui/SettingsPanel'
 import MobileCapture from './ui/MobileCapture'
 import { useDialog } from './ui/Dialogs'
+import UserDialog from './ui/UserDialog'
+import type { UserInfo } from './storage/users'
+import {
+  addUser, currentUser, listUsers, removeUser, renameUser, switchUser,
+} from './storage/users'
 
 type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile'
 
@@ -43,6 +48,9 @@ export default function App() {
   const [reviewKey, setReviewKey] = useState(0)
   const [toast, setToast] = useState('')
   const [loading, setLoading] = useState(true)
+  const [userId, setUserId] = useState('u-default')
+  const [users, setUsers] = useState<UserInfo[]>([])
+  const [userOpen, setUserOpen] = useState(false)
 
   const deviceId = useMemo(() => {
     let id = localStorage.getItem('hc:deviceId')
@@ -58,16 +66,17 @@ export default function App() {
     window.setTimeout(() => setToast(''), 2600)
   }, [])
 
-  const reload = useCallback(async (root: string) => {
-    const d = await loadVault(storage, root)
+  const reload = useCallback(async (root: string, uidToUse = userId) => {
+    const d = await loadVault(storage, root, uidToUse)
     const [urls, reviewLogs] = await Promise.all([
       loadAssetUrls(storage, root, d.cards),
-      loadReviewLogs(storage, root),
+      loadReviewLogs(storage, root, uidToUse),
     ])
     setData(d)
     setAssetUrls(urls)
     setLogs(reviewLogs)
-  }, [storage])
+    setUsers(await listUsers(storage, root))
+  }, [storage, userId])
 
   useEffect(() => {
     ;(async () => {
@@ -75,8 +84,10 @@ export default function App() {
         let p = await storage.getVaultPath()
         if (!p) p = await storage.selectVault()
         if (p) {
+          const uidNow = await currentUser(storage, p)
+          setUserId(uidNow)
           setVaultPathState(p)
-          await reload(p)
+          await reload(p, uidNow)
         }
       } catch (e) {
         notify(`加载知识库失败：${e instanceof Error ? e.message : String(e)}`)
@@ -97,6 +108,44 @@ export default function App() {
   const chooseVault = async () => {
     const p = await storage.selectVault()
     if (p) await setVault(p)
+  }
+
+  const doSwitchUser = async (id: string) => {
+    if (!vaultPath) return
+    await switchUser(storage, vaultPath, id)
+    setUserId(id)
+    setView('browse')
+    setDetailCard(null)
+    setEditingCard(null)
+    await reload(vaultPath, id)
+    setUserOpen(false)
+    notify('已切换用户，学习进度与收藏按新用户加载')
+  }
+
+  const doAddUser = async (name: string) => {
+    if (!vaultPath || !data) return
+    const u = await addUser(storage, vaultPath, name, data.cards)
+    setUsers(await listUsers(storage, vaultPath))
+    notify(`已创建用户「${u.name}」`)
+  }
+
+  const doRenameUser = async (id: string, name: string) => {
+    if (!vaultPath) return
+    await renameUser(storage, vaultPath, id, name)
+    setUsers(await listUsers(storage, vaultPath))
+  }
+
+  const doRemoveUser = async (id: string) => {
+    if (!vaultPath) return
+    try {
+      await removeUser(storage, vaultPath, id)
+      const next = await currentUser(storage, vaultPath)
+      setUserId(next)
+      await reload(vaultPath, next)
+      notify('用户已删除，个人状态保留在 users/_trash')
+    } catch (e) {
+      notify(`删除失败：${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   // 高级筛选最高优先；否则按左侧选中的分区（含子孙）过滤
@@ -174,10 +223,28 @@ export default function App() {
     setView('quick')
   }
 
+  /** 涂鸦遮罩：编辑器里是 dataUrl，落盘成独立资源文件并换成相对路径 */
+  const persistDoodleMasks = async (card: Card): Promise<Card> => {
+    if (!vaultPath || !card.doodleMasks || Object.keys(card.doodleMasks).length === 0) return card
+    const masks: Record<string, string> = {}
+    for (const [imgPath, mask] of Object.entries(card.doodleMasks)) {
+      if (mask.startsWith('data:')) {
+        const path = `assets/doodle-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.webp`
+        await storage.writeBinary(join(vaultPath, path), mask.split(',')[1] || '')
+        setAssetUrls((prev) => ({ ...prev, [path]: mask }))
+        masks[imgPath] = path
+      } else {
+        masks[imgPath] = mask
+      }
+    }
+    return { ...card, doodleMasks: masks }
+  }
+
   const saveCardNow = async (card: Card) => {
     if (!vaultPath || !data) return
-    const follow = data.settings.favoriteSyncsReview && card.favorite && !card.inReview
-    await saveCard(storage, vaultPath, follow ? { ...card, inReview: true } : card, deviceId)
+    const nextCard = await persistDoodleMasks(card)
+    const follow = data.settings.favoriteSyncsReview && nextCard.favorite && !nextCard.inReview
+    await saveCard(storage, vaultPath, follow ? { ...nextCard, inReview: true } : nextCard, deviceId, userId)
     await reload(vaultPath)
     setEditingCard(null)
     setDetailCard(null)
@@ -193,7 +260,7 @@ export default function App() {
       favorite,
       inReview: data.settings.favoriteSyncsReview && favorite ? true : card.inReview,
     }
-    await saveCard(storage, vaultPath, next, deviceId)
+    await saveCard(storage, vaultPath, next, deviceId, userId)
     setDetailCard((prev) => (prev?.id === card.id ? next : prev))
     await reload(vaultPath)
   }
@@ -201,7 +268,7 @@ export default function App() {
   const toggleReview = async (card: Card) => {
     if (!vaultPath) return
     const next = { ...card, inReview: !card.inReview }
-    await saveCard(storage, vaultPath, next, deviceId)
+    await saveCard(storage, vaultPath, next, deviceId, userId)
     setDetailCard((prev) => (prev?.id === card.id ? next : prev))
     await reload(vaultPath)
   }
@@ -210,7 +277,7 @@ export default function App() {
     if (!vaultPath || !data) return
     for (const c of cards) {
       const next = favorite && data.settings.favoriteSyncsReview ? { ...c, favorite, inReview: true } : { ...c, favorite }
-      await saveCard(storage, vaultPath, next, deviceId)
+      await saveCard(storage, vaultPath, next, deviceId, userId)
     }
     await reload(vaultPath)
     notify(`已批量${favorite ? '收藏' : '取消收藏'} ${cards.length} 张`)
@@ -218,7 +285,7 @@ export default function App() {
 
   const batchReview = async (cards: Card[], inReview: boolean) => {
     if (!vaultPath) return
-    for (const c of cards) await saveCard(storage, vaultPath, { ...c, inReview }, deviceId)
+    for (const c of cards) await saveCard(storage, vaultPath, { ...c, inReview }, deviceId, userId)
     await reload(vaultPath)
     notify(`已批量${inReview ? '加入' : '移出'}背诵 ${cards.length} 张`)
   }
@@ -229,7 +296,7 @@ export default function App() {
       const tags = new Set(c.tags ?? [])
       if (add) tags.add(tag.trim())
       else tags.delete(tag.trim())
-      await saveCard(storage, vaultPath, { ...c, tags: [...tags] }, deviceId)
+      await saveCard(storage, vaultPath, { ...c, tags: [...tags] }, deviceId, userId)
     }
     await reload(vaultPath)
     notify(`已批量${add ? '添加' : '移除'}标签「${tag.trim()}」到 ${cards.length} 张`)
@@ -237,7 +304,7 @@ export default function App() {
 
   const batchDelete = async (cards: Card[]) => {
     if (!vaultPath) return
-    for (const c of cards) await deleteCard(storage, vaultPath, c.id)
+    for (const c of cards) await deleteCard(storage, vaultPath, c.id, userId)
     await reload(vaultPath)
     notify(`已删除 ${cards.length} 张`)
   }
@@ -278,7 +345,7 @@ export default function App() {
     const tree = { ...data.tree, nodes: data.tree.nodes.filter((n) => !ids.has(n.id)) }
     await saveTree(storage, vaultPath, tree, deviceId)
     for (const c of data.cards) {
-      if (c.partition && ids.has(c.partition)) await saveCard(storage, vaultPath, { ...c, partition: null }, deviceId)
+      if (c.partition && ids.has(c.partition)) await saveCard(storage, vaultPath, { ...c, partition: null }, deviceId, userId)
     }
     if (selectedNode && ids.has(selectedNode)) setSelectedNode(null)
     await reload(vaultPath)
@@ -320,7 +387,7 @@ export default function App() {
       front: frontHtml, back: backHtml, remark: '', images: imagePaths,
       favorite: draft.favorite, inReview: draft.inReview,
     }
-    await saveCard(storage, vaultPath, card, deviceId)
+    await saveCard(storage, vaultPath, card, deviceId, userId)
     await reload(vaultPath)
     setView('browse')
     notify('卡片已保存')
@@ -338,8 +405,8 @@ export default function App() {
   const rateCard = async (card: Card, rating: Rating) => {
     if (!vaultPath) return
     const { card: next, log } = applyRating(card, rating)
-    await saveCard(storage, vaultPath, next, deviceId)
-    await appendReview(storage, vaultPath, deviceId, log)
+    await saveCard(storage, vaultPath, next, deviceId, userId)
+    await appendReview(storage, vaultPath, deviceId, log, userId)
     await reload(vaultPath)
   }
 
@@ -358,11 +425,19 @@ export default function App() {
         <h1>HomeCards 家庭卡片库</h1>
         <p>本地优先的闪卡笔记软件。一个普通文件夹就是你的知识库，<br />可直接用 Syncthing 多端同步、用 Git 版本管理。</p>
         <div className="welcome-actions">
-          <button className="btn primary" onClick={chooseVault}>选择文件夹作为知识库</button>
-          <button className="btn" onClick={() => setVault('D:\\homeCard\\vault')}>使用默认 D:\homeCard\vault</button>
+          {storage.kind === 'browser' ? (
+            <button className="btn primary" onClick={() => setVault('browser-vault')}>进入浏览器预览</button>
+          ) : (
+            <>
+              <button className="btn primary" onClick={chooseVault}>选择文件夹作为知识库</button>
+              <button className="btn" onClick={() => setVault('D:\\homeCard\\vault')}>使用默认 D:\homeCard\vault</button>
+            </>
+          )}
         </div>
         <p className="hint" style={{ marginTop: 24 }}>
-          {storage.kind === 'browser' ? '当前为浏览器预览模式（数据存在本地浏览器）' : '数据只存在你选择的文件夹中，不会上传'}
+          {storage.kind === 'browser'
+            ? '当前为浏览器预览模式：数据只存在本浏览器的 localStorage 中，「打开/切换知识库」是桌面版功能，预览里不可用。正式录题请用桌面版或 APK。'
+            : '数据只存在你选择的文件夹中，不会上传'}
         </p>
       </div>
     )
@@ -372,10 +447,21 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <span className="logo">HomeCards <small>家庭卡片库</small></span>
-        <span className="vault-path" title={vaultPath}>📁 {vaultPath}</span>
-        <button className="btn sm ghost" title="在资源管理器中打开" onClick={() => storage.openFolder(vaultPath)}>打开</button>
-        <button className="btn sm ghost" onClick={chooseVault}>切换知识库</button>
+        {storage.kind === 'browser' ? (
+          <span className="vault-path preview-badge" title="浏览器预览模式：数据存在本浏览器的 localStorage 中，不会写入任何文件夹。正式使用请装桌面版或 APK。">
+            🧪 浏览器预览（数据存在本浏览器）
+          </span>
+        ) : (
+          <>
+            <span className="vault-path" title={vaultPath}>📁 {vaultPath}</span>
+            <button className="btn sm ghost" title="在资源管理器中打开" onClick={() => storage.openFolder(vaultPath)}>打开</button>
+            <button className="btn sm ghost" onClick={chooseVault}>切换知识库</button>
+          </>
+        )}
         <div className="spacer" />
+        <button className="btn sm" onClick={() => setUserOpen(true)}>
+          👤 {users.find((u) => u.id === userId)?.name ?? '用户'}
+        </button>
         <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置/统计</button>
         <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
         <button className="btn sm" onClick={() => setView('mobile')}>📱 快速录题</button>
@@ -417,7 +503,7 @@ export default function App() {
               onEdit={(c) => { setEditingCard(c); setDetailCard(null); setView('editor') }}
               onDelete={async (c) => {
                 try {
-                  await deleteCard(storage, vaultPath, c.id)
+                  await deleteCard(storage, vaultPath, c.id, userId)
                   await reload(vaultPath)
                   notify('卡片已删除')
                 } catch (e) {
@@ -476,6 +562,17 @@ export default function App() {
           onApply={applyFilter}
           onQuickReview={startQuickReview}
           onClose={() => setFilterOpen(false)}
+        />
+      )}
+      {userOpen && (
+        <UserDialog
+          users={users}
+          currentId={userId}
+          onSwitch={doSwitchUser}
+          onAdd={doAddUser}
+          onRename={doRenameUser}
+          onDelete={doRemoveUser}
+          onClose={() => setUserOpen(false)}
         />
       )}
       {settingsOpen && (

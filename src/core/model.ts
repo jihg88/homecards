@@ -34,6 +34,7 @@ export interface Card {
   remark: string
   images: string[]
   tags?: string[] // 多标签，便于检索与筛选
+  doodleMasks?: Record<string, string> // 图片路径 -> 涂鸦遮罩图片路径（涂鸦挖空牌型）
   transform?: CardTransform // 复习时的特殊显示变形
   sched: Sched
   updated: string
@@ -52,6 +53,7 @@ export interface NoteType {
   id: string
   name: string
   fields: string[]
+  doodle?: boolean // 涂鸦挖空型：编辑时可为图片绘制遮挡层
 }
 
 export interface NoteTypes {

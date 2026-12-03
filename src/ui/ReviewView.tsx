@@ -32,6 +32,26 @@ function applyTransform(html: string, card: Card, side: 'front' | 'back', reveal
   return html
 }
 
+/** 涂鸦挖空：正面给图片叠上遮罩层，背面恢复原图 */
+function applyDoodle(html: string, card: Card, side: 'front' | 'back', revealed: boolean, assetUrls: Record<string, string>): string {
+  if (!card.doodleMasks || side !== 'front' || revealed) return html
+  let out = html
+  for (const [imgPath, maskPath] of Object.entries(card.doodleMasks)) {
+    const maskUrl = assetUrls[maskPath]
+    if (!maskUrl) continue
+    // 先解析原图为 dataUrl，再在其后插入绝对定位的遮罩层
+    const resolved = resolveHtml(`src="${imgPath}"`, assetUrls)
+    const dataUrl = resolved.match(/src="(data:[^"]+)"/)?.[1]
+    if (!dataUrl) continue
+    const escaped = imgPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    out = out.replace(
+      new RegExp(`(<img[^>]*src="(?:assets\\/)?${escaped}"[^>]*>)`, 'g'),
+      `<span class="doodle-stack">$1<img class="doodle-mask" src="${maskUrl}" alt="遮挡"></span>`,
+    )
+  }
+  return out
+}
+
 export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }: Props) {
   const [index, setIndex] = useState(0)
   const [showBack, setShowBack] = useState(false)
@@ -67,9 +87,11 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }:
     )
   }
 
-  const faceHtml = (side: 'front' | 'back') => ({
-    __html: resolveHtml(applyTransform((card[side] as string) || '', card, side, showBack), assetUrls),
-  })
+  const faceHtml = (side: 'front' | 'back') => {
+    const transformed = applyTransform((card[side] as string) || '', card, side, showBack)
+    const doodled = applyDoodle(transformed, card, side, showBack, assetUrls)
+    return { __html: resolveHtml(doodled, assetUrls) }
+  }
 
   const rate = (rating: Rating) => {
     onRate(card, rating)
@@ -91,7 +113,9 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }:
         className="review-card"
         onClick={(e) => {
           const target = e.target as HTMLElement
-          if (target.tagName === 'IMG' && target.getAttribute('src')?.startsWith('data:')) setLightbox(target.getAttribute('src'))
+          if (target.tagName === 'IMG' && target.getAttribute('src')?.startsWith('data:') && !target.classList.contains('doodle-mask')) {
+            setLightbox(target.getAttribute('src'))
+          }
         }}
       >
         <div className="face" dangerouslySetInnerHTML={faceHtml('front')} />

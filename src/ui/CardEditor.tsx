@@ -4,6 +4,7 @@ import { FIELD_LABELS } from '../core/model'
 import { sortedNodes } from '../core/filter'
 import { htmlToMd, mdToHtml } from '../core/markdown'
 import RichTextEditor from './RichTextEditor'
+import DoodlePad from './DoodlePad'
 
 interface Props {
   card: Card
@@ -27,6 +28,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
   const [tagText, setTagText] = useState((card.tags ?? []).join(' '))
   const [showAdvanced, setShowAdvanced] = useState(Boolean(card.transform))
   const [lightbox, setLightbox] = useState<string | null>(null)
+  const [doodleTarget, setDoodleTarget] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const noteType = noteTypes.types.find((t) => t.id === draft.type) ?? noteTypes.types[0]
@@ -101,6 +103,15 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
     setDraft((d) => ({ ...d, transform: { ...d.transform, ...patch } }))
   }
 
+  const saveDoodle = (maskDataUrl: string) => {
+    if (!doodleTarget) return
+    setDraft((d) => ({
+      ...d,
+      doodleMasks: { ...(d.doodleMasks ?? {}), [doodleTarget]: maskDataUrl },
+    }))
+    setDoodleTarget(null)
+  }
+
   return (
     <div className="editor">
       <div className="editor-grid">
@@ -173,6 +184,16 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
                 {assetUrls[p]
                   ? <img src={assetUrls[p]} onClick={() => setLightbox(assetUrls[p])} style={{ width: 86, height: 86, objectFit: 'cover', border: '1px solid var(--border)', borderRadius: 6, cursor: 'zoom-in' }} alt="" />
                   : <span className="hint">{p}</span>}
+                {noteType?.doodle && (
+                  <button
+                    className="btn sm doodle-btn"
+                    style={{ position: 'absolute', bottom: -6, left: -6 }}
+                    title="在这张图片上涂鸦遮挡（复习正面显示遮挡，背面恢复原图）"
+                    onClick={() => setDoodleTarget(p)}
+                  >
+                    ✏️ {draft.doodleMasks?.[p] ? '重涂' : '涂鸦'}
+                  </button>
+                )}
                 <button className="icon-btn" style={{ position: 'absolute', top: -6, right: -6, background: '#fff', border: '1px solid var(--border)', borderRadius: 4 }} title="移除" onClick={() => removeImage(p)}>✕</button>
               </div>
             ))}
@@ -217,6 +238,15 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
           <img src={lightbox} alt="大图预览" />
           <div className="hint" style={{ color: '#fff' }}>点击任意处关闭</div>
         </div>
+      )}
+
+      {doodleTarget && assetUrls[doodleTarget] && (
+        <DoodlePad
+          src={assetUrls[doodleTarget]}
+          initialMask={draft.doodleMasks?.[doodleTarget] ? (assetUrls[draft.doodleMasks[doodleTarget]] || draft.doodleMasks[doodleTarget]) : undefined}
+          onSave={saveDoodle}
+          onCancel={() => setDoodleTarget(null)}
+        />
       )}
     </div>
   )

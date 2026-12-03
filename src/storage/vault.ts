@@ -1,7 +1,11 @@
 // vault 读写助手：初始化、加载、保存
 import type { Card, NoteTypes, ReviewLog, Settings, Tree } from '../core/model'
-import { DEFAULT_SETTINGS } from '../core/model'
+import { DEFAULT_SETTINGS, defaultSched } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
+import {
+  appendUserReview, dropUserCardState, loadUserReviewLogs, loadUserStates, migrateDefaultUser, saveUserCardState,
+} from './users'
+import { readRegistryForUsers } from './users'
 
 export const DEFAULT_TREE: Tree = {
   version: 1,
@@ -19,6 +23,7 @@ export const DEFAULT_NOTE_TYPES: NoteTypes = {
     { id: 'front_only', name: '仅正面', fields: ['front', 'remark'] },
     { id: 'qa', name: '问答', fields: ['front', 'back'] },
     { id: 'blank', name: '空白自由', fields: ['front'] },
+    { id: 'doodle', name: '涂鸦挖空', fields: ['front', 'back', 'remark'], doodle: true },
   ],
 }
 
@@ -83,7 +88,7 @@ export interface VaultData {
   settings: Settings
 }
 
-export async function loadVault(storage: VaultStorage, root: string): Promise<VaultData> {
+export async function loadVault(storage: VaultStorage, root: string, userId = 'u-default'): Promise<VaultData> {
   await ensureVault(storage, root)
   const tree = JSON.parse(await storage.read(join(root, 'tree.json'))) as Tree
   const noteTypes = JSON.parse(await storage.read(join(root, 'note-types.json'))) as NoteTypes
@@ -94,36 +99,59 @@ export async function loadVault(storage: VaultStorage, root: string): Promise<Va
       .map(async (n) => JSON.parse(await storage.read(join(root, 'cards', n))) as Card),
   )
   // 旧数据迁移：无 inReview 字段时按原 favorite 推断；无 tags 时补空数组
-  const migrated = cards.map((c) => ({
+  const compat = cards.map((c) => ({
     ...c,
     inReview: typeof c.inReview === 'boolean' ? c.inReview : c.favorite,
     tags: Array.isArray(c.tags) ? c.tags : [],
   }))
+  // 默认用户首次使用时，把卡片里原有的收藏/背诵/调度状态迁进个人状态文件
+  if (userId === 'u-default') await migrateDefaultUser(storage, root, compat)
+  // 套用当前用户的个人状态；没有记录的卡保持卡片文件里的状态（兼容旧数据）
+  const states = await loadUserStates(storage, root, userId)
+  const migrated = compat.map((c) => {
+    const s = states[c.id]
+    return s ? { ...c, favorite: s.favorite, inReview: s.inReview, sched: s.sched } : c
+  })
   migrated.sort((a, b) => a.updated.localeCompare(b.updated))
   return { tree, noteTypes, cards: migrated, settings: await loadSettings(storage, root) }
 }
 
-export async function saveCard(storage: VaultStorage, root: string, card: Card, deviceId: string): Promise<Card> {
+export async function saveCard(storage: VaultStorage, root: string, card: Card, deviceId: string, userId = 'u-default'): Promise<Card> {
   const next: Card = { ...card, updated: new Date().toISOString(), updatedBy: deviceId }
+  // 卡片文件保留一份状态作为基准（兼容旧版/其他设备），运行时以用户状态为准
   await storage.write(join(root, 'cards', `${next.id}.json`), JSON.stringify(next, null, 2))
+  await saveUserCardState(storage, root, userId, next)
+  // 其他用户尚未持有这张卡时，补一份全新状态，保证切换用户后牌库内容一致但进度独立
+  const reg = await readRegistryForUsers(storage, root)
+  for (const u of reg.users) {
+    if (u.id === userId) continue
+    const states = await loadUserStates(storage, root, u.id)
+    if (!states[next.id]) await saveUserCardState(storage, root, u.id, { ...next, favorite: false, inReview: false, sched: defaultSched() })
+  }
   return next
 }
 
-export async function deleteCard(storage: VaultStorage, root: string, id: string): Promise<void> {
+export async function deleteCard(storage: VaultStorage, root: string, id: string, userId = 'u-default'): Promise<void> {
   await storage.remove(join(root, 'cards', `${id}.json`))
+  await dropUserCardState(storage, root, userId, id)
 }
 
 export async function saveTree(storage: VaultStorage, root: string, tree: Tree, deviceId: string): Promise<void> {
   await storage.write(join(root, 'tree.json'), JSON.stringify({ ...tree, updated: new Date().toISOString(), updatedBy: deviceId }, null, 2))
 }
 
-export async function appendReview(storage: VaultStorage, root: string, deviceId: string, log: ReviewLog): Promise<void> {
+export async function appendReview(storage: VaultStorage, root: string, deviceId: string, log: ReviewLog, userId = 'u-default'): Promise<void> {
+  // 同时写全局日志（兼容旧统计）与用户独立日志
   await storage.append(join(root, 'reviews', `${deviceId}.jsonl`), JSON.stringify(log))
+  await appendUserReview(storage, root, userId, deviceId, log)
 }
 
 export async function loadAssetUrls(storage: VaultStorage, root: string, cards: Card[]): Promise<Record<string, string>> {
   const paths = new Set<string>()
-  for (const c of cards) for (const p of c.images) paths.add(p)
+  for (const c of cards) {
+    for (const p of c.images) paths.add(p)
+    for (const p of Object.values(c.doodleMasks ?? {})) paths.add(p)
+  }
   const out: Record<string, string> = {}
   for (const p of paths) {
     try {
@@ -156,7 +184,12 @@ export async function saveSettings(storage: VaultStorage, root: string, settings
 }
 
 /** 汇总所有设备的追加式复习日志，供全局统计 */
-export async function loadReviewLogs(storage: VaultStorage, root: string): Promise<ReviewLog[]> {
+export async function loadReviewLogs(storage: VaultStorage, root: string, userId = 'u-default'): Promise<ReviewLog[]> {
+  return loadUserReviewLogs(storage, root, userId)
+}
+
+/** 兼容旧版：读取全局 reviews 目录下所有日志 */
+export async function loadAllReviewLogs(storage: VaultStorage, root: string): Promise<ReviewLog[]> {
   const names = await storage.list(join(root, 'reviews'))
   const logs: ReviewLog[] = []
   for (const n of names) {
