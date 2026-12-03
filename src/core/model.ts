@@ -33,9 +33,19 @@ export interface Card {
   back: string
   remark: string
   images: string[]
+  tags?: string[] // 多标签，便于检索与筛选
+  transform?: CardTransform // 复习时的特殊显示变形
   sched: Sched
   updated: string
   updatedBy: string
+}
+
+/** 复习时的显示变形：新学时正常显示；复习点击"显示背面"后恢复 */
+export interface CardTransform {
+  imageQuiz?: boolean // 正面只显示图片（文字隐藏），背面恢复
+  swap?: boolean      // 正反面交换显示
+  maskText?: string   // 正面把该文字用下划线占位，背面恢复
+  audio?: string      // 附加音频资源路径，复习时自动播放
 }
 
 export interface NoteType {
@@ -52,12 +62,16 @@ export interface Settings {
   version: number
   favoriteSyncsReview: boolean // 收藏时自动加入背诵牌组
   dailyNewLimit: number        // 常规复习每天随机新学上限
+  confirmClearFilter: boolean  // 用分区跳转清除高级筛选时弹窗确认
+  imageMaxEdge: number         // 图片压缩最长边；0 = 不压缩原图
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
   favoriteSyncsReview: true,
   dailyNewLimit: 20,
+  confirmClearFilter: true,
+  imageMaxEdge: 720,
 }
 
 export interface ReviewLog {
@@ -112,6 +126,7 @@ export function makeCard(type: string, partition: string | null, deviceId: strin
     back: '',
     remark: '',
     images: [],
+    tags: [],
     sched: defaultSched(),
     updated: new Date().toISOString(),
     updatedBy: deviceId,

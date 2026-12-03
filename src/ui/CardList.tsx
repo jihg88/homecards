@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Card, Tree } from '../core/model'
-import { isDue } from '../core/filter'
+import { isDue, partitionChain } from '../core/filter'
 import { todayStr } from '../core/model'
 
 interface Props {
@@ -18,6 +18,7 @@ interface Props {
   onDelete: (card: Card) => void
   onBatchFavorite: (cards: Card[], favorite: boolean) => void
   onBatchReview: (cards: Card[], inReview: boolean) => void
+  onBatchTag: (cards: Card[], tag: string, add: boolean) => void
   onBatchDelete: (cards: Card[]) => void
 }
 
@@ -27,17 +28,13 @@ function stripHtml(html: string): string {
   return (d.textContent || '').replace(/\s+/g, ' ').trim()
 }
 
-function partitionName(tree: Tree, id: string | null): string {
-  if (!id) return '未分区'
-  return tree.nodes.find((n) => n.id === id)?.name ?? '未分区'
-}
-
 export default function CardList({
   cards, allCards, tree, assetUrls, title, scopeLabel, onClearScope,
-  onOpen, onToggleFavorite, onToggleReview, onEdit, onDelete, onBatchFavorite, onBatchReview, onBatchDelete,
+  onOpen, onToggleFavorite, onToggleReview, onEdit, onDelete, onBatchFavorite, onBatchReview, onBatchTag, onBatchDelete,
 }: Props) {
   const [batch, setBatch] = useState(false)
   const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [tagInput, setTagInput] = useState('')
   const today = todayStr()
   const dueCount = cards.filter((c) => isDue(c, today)).length
 
@@ -69,8 +66,18 @@ export default function CardList({
           <button className="btn sm" onClick={() => onBatchFavorite(selected, false)}>取消收藏</button>
           <button className="btn sm" onClick={() => onBatchReview(selected, true)}>加入背诵</button>
           <button className="btn sm" onClick={() => onBatchReview(selected, false)}>移出背诵</button>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <input
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              placeholder="标签名"
+              style={{ width: 90, padding: '4px 6px', border: '1px solid var(--border)', borderRadius: 5 }}
+            />
+            <button className="btn sm" disabled={!tagInput.trim()} onClick={() => { onBatchTag(selected, tagInput, true); setTagInput('') }}>加标签</button>
+            <button className="btn sm" disabled={!tagInput.trim()} onClick={() => { onBatchTag(selected, tagInput, false); setTagInput('') }}>移除</button>
+          </span>
           <button className="btn sm danger" onClick={() => {
-            if (window.confirm(`确定删除选中的 ${selected.length} 张卡片？`)) onBatchDelete(selected)
+            if (window.confirm(`确定删除选中的 ${selected.length} 张卡片？`)) { onBatchDelete(selected); setChecked(new Set()) }
           }}>批量删除</button>
         </div>
       )}
@@ -101,14 +108,15 @@ export default function CardList({
                 <div className="card-main">
                   <div className="card-preview">{stripHtml(card.front) || '（空白卡片）'}</div>
                   <div className="card-meta">
-                    <span>{partitionName(tree, card.partition)}</span>
+                    <span>{partitionChain(tree, card.partition).join(' / ') || '未分区'}</span>
                     <span>{card.type}</span>
+                    {(card.tags ?? []).map((t) => <span className="tag-chip" key={t}>#{t}</span>)}
                     {due && <span style={{ color: '#b45309' }}><span className="due-dot" />今日待复习</span>}
                     <span>到期 {card.sched.due}</span>
                   </div>
                 </div>
                 <button className="btn sm" onClick={(e) => { e.stopPropagation(); onEdit(card) }}>编辑</button>
-                <button className="icon-btn" title="删除" onClick={(e) => { e.stopPropagation(); if (window.confirm('删除这张卡片？')) onDelete(card) }}>🗑</button>
+                <button className="icon-btn" title="删除卡片" onClick={(e) => { e.stopPropagation(); if (window.confirm('删除这张卡片？')) onDelete(card) }}>🗑</button>
               </div>
             )
           })}

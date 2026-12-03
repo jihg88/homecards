@@ -14,6 +14,7 @@ interface Props {
 
 export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite, onToggleReview, onEdit, onClose }: Props) {
   const [showBack, setShowBack] = useState(false)
+  const [lightbox, setLightbox] = useState<string | null>(null)
   const fields = noteType?.fields ?? ['front', 'back', 'remark']
   const html = (key: string) => ({ __html: resolveHtml(card[key as keyof Card] as string || '', assetUrls) })
 
@@ -31,7 +32,10 @@ export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite
           </button>
           <button className="icon-btn" title="关闭" onClick={onClose}>✕</button>
         </div>
-        <div className="modal-body">
+        <div className="modal-body" onClick={(e) => {
+          const t = e.target as HTMLElement
+          if (t.tagName === 'IMG' && t.getAttribute('src')?.startsWith('data:')) setLightbox(t.getAttribute('src'))
+        }}>
           <div className="face-label">正面</div>
           <div className="face" dangerouslySetInnerHTML={html('front')} />
           {showBack && fields.includes('back') && (
@@ -56,6 +60,12 @@ export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite
           <button className="btn primary" onClick={() => onEdit(card)}>编辑</button>
         </div>
       </div>
+      {lightbox && (
+        <div className="lightbox" onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="大图预览" />
+          <div className="hint" style={{ color: '#fff' }}>点击任意处关闭</div>
+        </div>
+      )}
     </div>
   )
 }

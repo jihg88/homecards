@@ -74,6 +74,28 @@ export function countForNode(cards: Card[], tree: Tree, nodeId: string): number 
   return cards.filter((c) => c.partition && ids.has(c.partition)).length
 }
 
+/** 某分区从根到自身的完整名称链（用于搜索匹配祖先节点名） */
+export function partitionChain(tree: Tree, nodeId: string | null): string[] {
+  const chain: string[] = []
+  let cur = nodeId
+  const guard = new Set<string>()
+  while (cur && !guard.has(cur)) {
+    guard.add(cur)
+    const node = tree.nodes.find((n) => n.id === cur)
+    if (!node) break
+    chain.unshift(node.name)
+    cur = node.parent
+  }
+  return chain
+}
+
+/** 所有已使用的标签，按名称排序 */
+export function allTags(cards: Card[]): string[] {
+  const set = new Set<string>()
+  for (const c of cards) for (const t of c.tags ?? []) if (t.trim()) set.add(t.trim())
+  return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+}
+
 /** 树形排序：按 order，同父级排在一起 */
 export function sortedNodes(tree: Tree): Tree['nodes'] {
   return [...tree.nodes].sort((a, b) => {

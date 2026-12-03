@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import type { Card, Tree, TreeNode } from '../core/model'
-import { countForNode, dueCountForNode, sortedNodes } from '../core/filter'
-import { descendantsOf } from '../core/filter'
+import { countForNode, descendantsOf, dueCountForNode, partitionChain, sortedNodes } from '../core/filter'
 import { todayStr } from '../core/model'
 
 interface Props {
   tree: Tree
   cards: Card[]
   selectedId: string | null
+  filterActive: boolean
   onSelect: (id: string | null) => void
+  onForceSelect: (id: string | null) => void
   onAddChild: (parentId: string | null) => void
   onRename: (node: TreeNode, name: string) => void
   onReparent: (node: TreeNode, parentId: string | null) => void
@@ -22,12 +23,31 @@ function buildRows(tree: Tree, parentId: string | null, depth: number): Row[] {
   return children.flatMap((n) => [{ node: n, depth }, ...buildRows(tree, n.id, depth + 1)])
 }
 
-export default function DeckTree({ tree, cards, selectedId, onSelect, onAddChild, onRename, onReparent, onDelete }: Props) {
+export default function DeckTree({
+  tree, cards, selectedId, filterActive, onSelect, onForceSelect,
+  onAddChild, onRename, onReparent, onDelete,
+}: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(tree.nodes.map((n) => n.id)))
   const [reparenting, setReparenting] = useState<TreeNode | null>(null)
   const [newParent, setNewParent] = useState<string>('')
-  const rows = buildRows(tree, null, 0)
+  const [search, setSearch] = useState('')
   const today = todayStr()
+
+  const q = search.trim().toLowerCase()
+  // 搜索命中节点自身或任一祖先（如"数学"能匹配"分数除法"），并保留祖先链
+  const visibleIds = new Set<string>()
+  if (q) {
+    for (const n of tree.nodes) {
+      if (partitionChain(tree, n.id).some((name) => name.toLowerCase().includes(q))) {
+        for (const p of partitionChain(tree, n.id)) {
+          const hit = tree.nodes.find((x) => x.name === p)
+          if (hit) visibleIds.add(hit.id)
+        }
+        visibleIds.add(n.id)
+      }
+    }
+  }
+  const rows = buildRows(tree, null, 0).filter((r) => !q || visibleIds.has(r.node.id))
 
   const toggle = (id: string) => {
     setExpanded((prev) => {
@@ -60,12 +80,28 @@ export default function DeckTree({ tree, cards, selectedId, onSelect, onAddChild
         <div className="spacer" />
         <button className="icon-btn" title="新建根分区" onClick={() => onAddChild(null)}>＋</button>
       </div>
+      <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)' }}>
+        <input
+          className="filter-search"
+          style={{ margin: 0 }}
+          placeholder="搜索分区（含上级名称）…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {filterActive && <div className="hint" style={{ marginTop: 6, color: '#92400e' }}>高级筛选生效中：双击分区可强制跳转</div>}
+      </div>
       <div className="tree">
-        <div className={`tree-row ${selectedId === null ? 'active' : ''}`} onClick={() => onSelect(null)}>
-          <span className="tree-arrow" />
-          <span className="tree-name">全部卡片</span>
-          <span className="tree-count">{cards.length}</span>
-        </div>
+        {!q && (
+          <div
+            className={`tree-row ${selectedId === null ? 'active' : ''}`}
+            onClick={() => onSelect(null)}
+            onDoubleClick={() => onForceSelect(null)}
+          >
+            <span className="tree-arrow" />
+            <span className="tree-name">全部卡片</span>
+            <span className="tree-count">{cards.length}</span>
+          </div>
+        )}
         {rows.map(({ node, depth }) => {
           const hasChildren = tree.nodes.some((n) => n.parent === node.id)
           const due = dueCountForNode(cards, tree, node.id, today)
@@ -76,17 +112,22 @@ export default function DeckTree({ tree, cards, selectedId, onSelect, onAddChild
               className={`tree-row ${selectedId === node.id ? 'active' : ''}`}
               style={{ paddingLeft: 6 + depth * 17 }}
               onClick={() => onSelect(node.id)}
+              onDoubleClick={() => onForceSelect(node.id)}
+              title={filterActive ? '单击不切换；双击或点「跳转」可强制切换并清除筛选' : node.name}
             >
               <span className="tree-arrow" onClick={(e) => { e.stopPropagation(); toggle(node.id) }}>
                 {hasChildren ? (expanded.has(node.id) ? '▼' : '▶') : '·'}
               </span>
-              <span className="tree-name" title={node.name}>{node.name}</span>
+              <span className="tree-name">{node.name}</span>
               {due > 0 ? (
                 <span className="tree-count due" title={`今日任务 ${due} 张`}>📌{due}</span>
               ) : (
                 <span className="tree-count" title={`共 ${total} 张`}>{total}</span>
               )}
               <span className="tree-actions" onClick={(e) => e.stopPropagation()}>
+                {filterActive && (
+                  <button className="icon-btn" title="强制跳转到该分区并清除筛选" onClick={() => onForceSelect(node.id)}>↪</button>
+                )}
                 <button className="icon-btn" title="新建子分区" onClick={() => onAddChild(node.id)}>＋</button>
                 <button className="icon-btn" title="重命名" onClick={() => {
                   const name = window.prompt('分区新名称', node.name)

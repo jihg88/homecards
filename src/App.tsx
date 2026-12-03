@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Card, Rating, ReviewLog, Settings, TreeNode } from './core/model'
 import { makeCard, todayStr, uid } from './core/model'
-import { buildRegularQueue, cardsInScope, descendantsOf } from './core/filter'
+import { buildRegularQueue, cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
 import { applyRating } from './core/scheduling'
 import { getStorage, join } from './storage/VaultStorage'
 import {
@@ -31,6 +31,7 @@ export default function App() {
   const [selectedNode, setSelectedNode] = useState<string | null>(null)
   const [filterScope, setFilterScope] = useState<string[] | null>(null)
   const [filterCardIds, setFilterCardIds] = useState<string[] | null>(null)
+  const [filterTags, setFilterTags] = useState<string[] | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [editingCard, setEditingCard] = useState<Card | null>(null)
@@ -96,33 +97,60 @@ export default function App() {
     if (p) await setVault(p)
   }
 
+  // 高级筛选最高优先；否则按左侧选中的分区（含子孙）过滤
   const visibleCards = useMemo(() => {
     if (!data) return []
-    let list = cardsInScope(data.cards, data.tree, filterScope)
-    if (filterCardIds) list = list.filter((c) => filterCardIds.includes(c.id))
-    return list
-  }, [data, filterScope, filterCardIds])
+    if (filterScope || filterCardIds || filterTags) {
+      let list = cardsInScope(data.cards, data.tree, filterScope)
+      if (filterCardIds) list = list.filter((c) => filterCardIds!.includes(c.id))
+      if (filterTags) list = list.filter((c) => filterTags.some((t) => (c.tags ?? []).includes(t)))
+      return list
+    }
+    return cardsInBranch(data.cards, data.tree, selectedNode)
+  }, [data, filterScope, filterCardIds, filterTags, selectedNode])
+
+  const hasActiveFilter = Boolean(filterScope || filterCardIds || filterTags)
+
+  const doSelectNode = (id: string | null) => {
+    setSelectedNode(id)
+    setFilterScope(null)
+    setFilterCardIds(null)
+    setFilterTags(null)
+    setView('browse')
+  }
 
   const scopeLabel = filterCardIds
     ? `手动勾选 ${filterCardIds.length} 张`
-    : filterScope
-      ? filterScope.map((id) => data?.tree.nodes.find((n) => n.id === id)?.name ?? id).join('、')
-      : null
+    : filterTags
+      ? `标签：${filterTags.join('、')}`
+      : filterScope
+        ? filterScope.map((id) => data?.tree.nodes.find((n) => n.id === id)?.name ?? id).join('、')
+        : null
 
   const title = selectedNode
     ? data?.tree.nodes.find((n) => n.id === selectedNode)?.name ?? '分区'
     : scopeLabel ? '筛选结果' : '全部卡片'
 
+  // 有高级筛选时，单击分区不切换，避免误触丢失筛选结果
   const selectNode = (id: string | null) => {
-    setSelectedNode(id)
-    setFilterScope(null)
-    setFilterCardIds(null)
-    setView('browse')
+    if (hasActiveFilter) {
+      notify('当前有高级筛选，双击分区或点「跳转」可切换并清除筛选')
+      return
+    }
+    doSelectNode(id)
+  }
+
+  const forceSelectNode = (id: string | null) => {
+    if (hasActiveFilter && data?.settings.confirmClearFilter) {
+      if (!window.confirm('切换到该分区会放弃当前高级筛选范围，确定继续？')) return
+    }
+    doSelectNode(id)
   }
 
   const applyFilter = (result: FilterResult) => {
     setFilterScope(result.scope)
     setFilterCardIds(result.cardIds)
+    setFilterTags(result.tags)
     setSelectedNode(null)
     setFilterOpen(false)
     setView('browse')
@@ -132,6 +160,7 @@ export default function App() {
     if (!data) return
     let list = cardsInScope(data.cards, data.tree, result.scope)
     if (result.cardIds) list = list.filter((c) => result.cardIds!.includes(c.id))
+    if (result.tags) list = list.filter((c) => result.tags!.some((t) => (c.tags ?? []).includes(t)))
     if (list.length === 0) {
       notify('所选范围没有卡片')
       return
@@ -191,6 +220,18 @@ export default function App() {
     notify(`已批量${inReview ? '加入' : '移出'}背诵 ${cards.length} 张`)
   }
 
+  const batchTag = async (cards: Card[], tag: string, add: boolean) => {
+    if (!vaultPath || !tag.trim()) return
+    for (const c of cards) {
+      const tags = new Set(c.tags ?? [])
+      if (add) tags.add(tag.trim())
+      else tags.delete(tag.trim())
+      await saveCard(storage, vaultPath, { ...c, tags: [...tags] }, deviceId)
+    }
+    await reload(vaultPath)
+    notify(`已批量${add ? '添加' : '移除'}标签「${tag.trim()}」到 ${cards.length} 张`)
+  }
+
   const batchDelete = async (cards: Card[]) => {
     if (!vaultPath) return
     for (const c of cards) await deleteCard(storage, vaultPath, c.id)
@@ -244,7 +285,10 @@ export default function App() {
   const uploadImage = async (file: File): Promise<string> => {
     if (!vaultPath) throw new Error('未选择知识库')
     const path = `assets/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.webp`
-    const { base64 } = await compressImage(file, 720, 0.8)
+    const maxEdge = data?.settings.imageMaxEdge ?? 720
+    const { base64 } = maxEdge > 0
+      ? await compressImage(file, maxEdge, 0.8)
+      : await compressImage(file, Number.MAX_SAFE_INTEGER, 0.92)
     await storage.writeBinary(join(vaultPath, path), base64)
     setAssetUrls((prev) => ({ ...prev, [path]: `data:image/webp;base64,${base64}` }))
     return path
@@ -280,7 +324,7 @@ export default function App() {
 
   const startReview = () => {
     if (!data) return
-    const pool = buildRegularQueue(data.cards, todayStr(), data.settings.dailyNewLimit)
+    const pool = buildRegularQueue(visibleCards, todayStr(), data.settings.dailyNewLimit)
     setReviewQueue(pool)
     setReviewKey((k) => k + 1)
     setDetailCard(null)
@@ -329,7 +373,7 @@ export default function App() {
         <button className="btn sm ghost" onClick={chooseVault}>切换知识库</button>
         <div className="spacer" />
         <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置/统计</button>
-        <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 选择范围</button>
+        <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
         <button className="btn sm" onClick={() => setView('mobile')}>📱 快速录题</button>
         <button className="btn primary" onClick={() => {
           setEditingCard(makeCard(data.noteTypes.types[0]?.id ?? 'standard', selectedNode, deviceId))
@@ -344,7 +388,9 @@ export default function App() {
           tree={data.tree}
           cards={data.cards}
           selectedId={selectedNode}
+          filterActive={hasActiveFilter}
           onSelect={selectNode}
+          onForceSelect={forceSelectNode}
           onAddChild={addChild}
           onRename={renameNode}
           onReparent={reparentNode}
@@ -360,7 +406,7 @@ export default function App() {
               assetUrls={assetUrls}
               title={title}
               scopeLabel={scopeLabel}
-              onClearScope={() => { setFilterScope(null); setFilterCardIds(null) }}
+              onClearScope={() => { setFilterScope(null); setFilterCardIds(null); setFilterTags(null) }}
               onOpen={setDetailCard}
               onToggleFavorite={toggleFavorite}
               onToggleReview={toggleReview}
@@ -368,6 +414,7 @@ export default function App() {
               onDelete={async (c) => { await deleteCard(storage, vaultPath, c.id); await reload(vaultPath) }}
               onBatchFavorite={batchFavorite}
               onBatchReview={batchReview}
+              onBatchTag={batchTag}
               onBatchDelete={batchDelete}
             />
           )}
@@ -412,6 +459,7 @@ export default function App() {
           cards={data.cards}
           initialScope={filterScope}
           initialCardIds={filterCardIds}
+          initialTags={filterTags}
           onApply={applyFilter}
           onQuickReview={startQuickReview}
           onClose={() => setFilterOpen(false)}

@@ -64,12 +64,15 @@ export async function ensureVault(storage: VaultStorage, root: string): Promise<
       await storage.write(join(root, dir, '.keep'), '')
     }
   }
-  // 全新库写入示例卡片，方便立刻验证阅读/回顾；用户可删除
-  const names = await storage.list(join(root, 'cards'))
-  if (!names.some((n) => n.endsWith('.json'))) {
-    for (const card of SAMPLE_CARDS) {
-      await storage.write(join(root, 'cards', `${card.id}.json`), JSON.stringify(card, null, 2))
+  // 仅在全新库写入一次示例卡片；用标记文件避免删光后被重新塞回
+  if (!(await storage.exists(join(root, 'initialized.flag')))) {
+    const names = await storage.list(join(root, 'cards'))
+    if (!names.some((n) => n.endsWith('.json'))) {
+      for (const card of SAMPLE_CARDS) {
+        await storage.write(join(root, 'cards', `${card.id}.json`), JSON.stringify(card, null, 2))
+      }
     }
+    await storage.write(join(root, 'initialized.flag'), new Date().toISOString())
   }
 }
 
@@ -90,8 +93,12 @@ export async function loadVault(storage: VaultStorage, root: string): Promise<Va
       .filter((n) => n.endsWith('.json'))
       .map(async (n) => JSON.parse(await storage.read(join(root, 'cards', n))) as Card),
   )
-  // 旧数据迁移：无 inReview 字段时按原 favorite 推断，保持历史行为
-  const migrated = cards.map((c) => ({ ...c, inReview: typeof c.inReview === 'boolean' ? c.inReview : c.favorite }))
+  // 旧数据迁移：无 inReview 字段时按原 favorite 推断；无 tags 时补空数组
+  const migrated = cards.map((c) => ({
+    ...c,
+    inReview: typeof c.inReview === 'boolean' ? c.inReview : c.favorite,
+    tags: Array.isArray(c.tags) ? c.tags : [],
+  }))
   migrated.sort((a, b) => a.updated.localeCompare(b.updated))
   return { tree, noteTypes, cards: migrated, settings: await loadSettings(storage, root) }
 }

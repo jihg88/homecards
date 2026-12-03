@@ -66,6 +66,32 @@ export default function SettingsPanel({ settings, logs, cards, onSaveSettings, o
               </div>
               <div className="settings-row">
                 <div>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={draft.confirmClearFilter}
+                      onChange={(e) => setDraft({ ...draft, confirmClearFilter: e.target.checked })}
+                    />
+                    分区跳转前确认放弃筛选
+                  </label>
+                  <div className="desc">高级筛选生效时，双击分区或点跳转按钮会清除筛选；开启此项会先弹窗确认，避免误触。</div>
+                </div>
+              </div>
+              <div className="settings-row">
+                <div>
+                  <label className="checkbox">图片压缩最长边（像素）</label>
+                  <div className="desc">默认 720；填 0 表示不压缩原图。页面显示会自动按比例缩放，点图可看大图。</div>
+                  <input
+                    type="number"
+                    min="0"
+                    value={draft.imageMaxEdge}
+                    onChange={(e) => setDraft({ ...draft, imageMaxEdge: Math.max(0, Number(e.target.value) || 0) })}
+                    style={{ marginTop: 8, padding: 6, width: 120 }}
+                  />
+                </div>
+              </div>
+              <div className="settings-row">
+                <div>
                   <label className="checkbox">常规复习每日新学上限</label>
                   <div className="desc">每天从背诵牌组的新卡中随机抽取这么多张进入复习；到期复习卡不受限制。</div>
                   <input
