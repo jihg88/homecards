@@ -113,7 +113,8 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
       <div className="editor-footer">
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => handleFile(e.target.files?.[0])} />
         <button className="btn" onClick={() => fileRef.current?.click()} disabled={uploading}>{uploading ? '处理中…' : '🖼 截图/图片导入'}</button>
-        <label className="checkbox"><input type="checkbox" checked={draft.favorite} onChange={(e) => setDraft({ ...draft, favorite: e.target.checked })} /> 收藏（加入复习池）</label>
+        <label className="checkbox"><input type="checkbox" checked={draft.favorite} onChange={(e) => setDraft({ ...draft, favorite: e.target.checked })} /> 加入收藏</label>
+        <label className="checkbox"><input type="checkbox" checked={draft.inReview} onChange={(e) => setDraft({ ...draft, inReview: e.target.checked })} /> 加入背诵牌组</label>
         <span className="hint">图片自动压缩为 WebP，最长边 720</span>
         <div className="spacer" />
         {error && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</span>}

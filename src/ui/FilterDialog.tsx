@@ -13,6 +13,7 @@ interface Props {
   initialScope: string[] | null
   initialCardIds: string[] | null
   onApply: (result: FilterResult) => void
+  onQuickReview: (result: FilterResult) => void
   onClose: () => void
 }
 
@@ -22,7 +23,7 @@ function stripHtml(html: string): string {
   return (d.textContent || '').replace(/\s+/g, ' ').trim()
 }
 
-export default function FilterDialog({ tree, cards, initialScope, initialCardIds, onApply, onClose }: Props) {
+export default function FilterDialog({ tree, cards, initialScope, initialCardIds, onApply, onQuickReview, onClose }: Props) {
   const [tab, setTab] = useState<'partition' | 'card'>('partition')
   const [parts, setParts] = useState<Set<string>>(new Set(initialScope ?? []))
   const [cardIds, setCardIds] = useState<Set<string>>(new Set(initialCardIds ?? []))
@@ -51,12 +52,12 @@ export default function FilterDialog({ tree, cards, initialScope, initialCardIds
     return next
   })
 
-  const apply = () => {
-    if (tab === 'partition') {
-      onApply({ scope: parts.size ? [...parts] : null, cardIds: null })
-    } else {
-      onApply({ scope: null, cardIds: cardIds.size ? [...cardIds] : null })
-    }
+  const apply = (mode: 'browse' | 'quick') => {
+    const result: FilterResult = tab === 'partition'
+      ? { scope: parts.size ? [...parts] : null, cardIds: null }
+      : { scope: null, cardIds: cardIds.size ? [...cardIds] : null }
+    if (mode === 'quick') onQuickReview(result)
+    else onApply(result)
   }
 
   return (
@@ -111,7 +112,8 @@ export default function FilterDialog({ tree, cards, initialScope, initialCardIds
           <span className="hint">{tab === 'partition' ? `已选 ${parts.size} 个分区` : `已选 ${cardIds.size} 张卡片`} · 未选表示全部</span>
           <div className="spacer" />
           <button className="btn" onClick={onClose}>取消</button>
-          <button className="btn primary" onClick={apply}>应用</button>
+          <button className="btn" onClick={() => apply('quick')}>⚡ 开始临时复习</button>
+          <button className="btn primary" onClick={() => apply('browse')}>应用到浏览</button>
         </div>
       </div>
     </div>

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Card, Rating, TreeNode } from './core/model'
+import type { Card, Rating, ReviewLog, Settings, TreeNode } from './core/model'
 import { makeCard, todayStr, uid } from './core/model'
-import { cardsInScope, descendantsOf, isDue } from './core/filter'
-import { shuffle } from './core/shuffle'
+import { buildRegularQueue, cardsInScope, descendantsOf } from './core/filter'
 import { applyRating } from './core/scheduling'
 import { getStorage, join } from './storage/VaultStorage'
 import {
-  appendReview, deleteCard, loadAssetUrls, loadVault, saveCard, saveTree, type VaultData,
+  appendReview, deleteCard, loadAssetUrls, loadVault, loadReviewLogs,
+  saveCard, saveSettings, saveTree, type VaultData,
 } from './storage/vault'
 import { compressImage } from './storage/image'
 import DeckTree from './ui/DeckTree'
@@ -14,23 +14,29 @@ import CardList from './ui/CardList'
 import CardEditor from './ui/CardEditor'
 import CardDetail from './ui/CardDetail'
 import ReviewView from './ui/ReviewView'
+import QuickReviewView from './ui/QuickReviewView'
 import FilterDialog, { type FilterResult } from './ui/FilterDialog'
+import SettingsPanel from './ui/SettingsPanel'
+import MobileCapture from './ui/MobileCapture'
 
-type View = 'browse' | 'editor' | 'review'
+type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile'
 
 export default function App() {
   const [storage] = useState(() => getStorage())
   const [vaultPath, setVaultPathState] = useState<string | null>(null)
   const [data, setData] = useState<VaultData | null>(null)
   const [assetUrls, setAssetUrls] = useState<Record<string, string>>({})
+  const [logs, setLogs] = useState<ReviewLog[]>([])
   const [view, setView] = useState<View>('browse')
   const [selectedNode, setSelectedNode] = useState<string | null>(null)
   const [filterScope, setFilterScope] = useState<string[] | null>(null)
   const [filterCardIds, setFilterCardIds] = useState<string[] | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [editingCard, setEditingCard] = useState<Card | null>(null)
   const [detailCard, setDetailCard] = useState<Card | null>(null)
   const [reviewQueue, setReviewQueue] = useState<Card[]>([])
+  const [quickCards, setQuickCards] = useState<Card[]>([])
   const [reviewKey, setReviewKey] = useState(0)
   const [toast, setToast] = useState('')
   const [loading, setLoading] = useState(true)
@@ -51,9 +57,13 @@ export default function App() {
 
   const reload = useCallback(async (root: string) => {
     const d = await loadVault(storage, root)
+    const [urls, reviewLogs] = await Promise.all([
+      loadAssetUrls(storage, root, d.cards),
+      loadReviewLogs(storage, root),
+    ])
     setData(d)
-    const urls = await loadAssetUrls(storage, root, d.cards)
     setAssetUrls(urls)
+    setLogs(reviewLogs)
   }, [storage])
 
   useEffect(() => {
@@ -118,9 +128,24 @@ export default function App() {
     setView('browse')
   }
 
+  const startQuickReview = (result: FilterResult) => {
+    if (!data) return
+    let list = cardsInScope(data.cards, data.tree, result.scope)
+    if (result.cardIds) list = list.filter((c) => result.cardIds!.includes(c.id))
+    if (list.length === 0) {
+      notify('所选范围没有卡片')
+      return
+    }
+    setQuickCards(list)
+    setFilterOpen(false)
+    setDetailCard(null)
+    setView('quick')
+  }
+
   const saveCardNow = async (card: Card) => {
-    if (!vaultPath) return
-    await saveCard(storage, vaultPath, card, deviceId)
+    if (!vaultPath || !data) return
+    const follow = data.settings.favoriteSyncsReview && card.favorite && !card.inReview
+    await saveCard(storage, vaultPath, follow ? { ...card, inReview: true } : card, deviceId)
     await reload(vaultPath)
     setEditingCard(null)
     setDetailCard(null)
@@ -129,18 +154,41 @@ export default function App() {
   }
 
   const toggleFavorite = async (card: Card) => {
+    if (!vaultPath || !data) return
+    const favorite = !card.favorite
+    const next: Card = {
+      ...card,
+      favorite,
+      inReview: data.settings.favoriteSyncsReview && favorite ? true : card.inReview,
+    }
+    await saveCard(storage, vaultPath, next, deviceId)
+    setDetailCard((prev) => (prev?.id === card.id ? next : prev))
+    await reload(vaultPath)
+  }
+
+  const toggleReview = async (card: Card) => {
     if (!vaultPath) return
-    const next = { ...card, favorite: !card.favorite }
+    const next = { ...card, inReview: !card.inReview }
     await saveCard(storage, vaultPath, next, deviceId)
     setDetailCard((prev) => (prev?.id === card.id ? next : prev))
     await reload(vaultPath)
   }
 
   const batchFavorite = async (cards: Card[], favorite: boolean) => {
-    if (!vaultPath) return
-    for (const c of cards) await saveCard(storage, vaultPath, { ...c, favorite }, deviceId)
+    if (!vaultPath || !data) return
+    for (const c of cards) {
+      const next = favorite && data.settings.favoriteSyncsReview ? { ...c, favorite, inReview: true } : { ...c, favorite }
+      await saveCard(storage, vaultPath, next, deviceId)
+    }
     await reload(vaultPath)
     notify(`已批量${favorite ? '收藏' : '取消收藏'} ${cards.length} 张`)
+  }
+
+  const batchReview = async (cards: Card[], inReview: boolean) => {
+    if (!vaultPath) return
+    for (const c of cards) await saveCard(storage, vaultPath, { ...c, inReview }, deviceId)
+    await reload(vaultPath)
+    notify(`已批量${inReview ? '加入' : '移出'}背诵 ${cards.length} 张`)
   }
 
   const batchDelete = async (cards: Card[]) => {
@@ -155,9 +203,7 @@ export default function App() {
     const name = window.prompt('新分区名称')
     if (!name?.trim()) return
     const node: TreeNode = {
-      id: uid('n'),
-      parent: parentId,
-      name: name.trim(),
+      id: uid('n'), parent: parentId, name: name.trim(),
       order: data.tree.nodes.filter((n) => (n.parent ?? null) === parentId).length,
     }
     await saveTree(storage, vaultPath, { ...data.tree, nodes: [...data.tree.nodes, node] }, deviceId)
@@ -167,15 +213,17 @@ export default function App() {
 
   const renameNode = async (node: TreeNode, name: string) => {
     if (!data || !vaultPath) return
-    const tree = { ...data.tree, nodes: data.tree.nodes.map((n) => (n.id === node.id ? { ...n, name } : n)) }
-    await saveTree(storage, vaultPath, tree, deviceId)
+    await saveTree(storage, vaultPath, {
+      ...data.tree, nodes: data.tree.nodes.map((n) => (n.id === node.id ? { ...n, name } : n)),
+    }, deviceId)
     await reload(vaultPath)
   }
 
   const reparentNode = async (node: TreeNode, parentId: string | null) => {
     if (!data || !vaultPath) return
-    const tree = { ...data.tree, nodes: data.tree.nodes.map((n) => (n.id === node.id ? { ...n, parent: parentId } : n)) }
-    await saveTree(storage, vaultPath, tree, deviceId)
+    await saveTree(storage, vaultPath, {
+      ...data.tree, nodes: data.tree.nodes.map((n) => (n.id === node.id ? { ...n, parent: parentId } : n)),
+    }, deviceId)
     await reload(vaultPath)
     notify('已移动分区')
   }
@@ -186,9 +234,7 @@ export default function App() {
     const tree = { ...data.tree, nodes: data.tree.nodes.filter((n) => !ids.has(n.id)) }
     await saveTree(storage, vaultPath, tree, deviceId)
     for (const c of data.cards) {
-      if (c.partition && ids.has(c.partition)) {
-        await saveCard(storage, vaultPath, { ...c, partition: null }, deviceId)
-      }
+      if (c.partition && ids.has(c.partition)) await saveCard(storage, vaultPath, { ...c, partition: null }, deviceId)
     }
     if (selectedNode && ids.has(selectedNode)) setSelectedNode(null)
     await reload(vaultPath)
@@ -204,9 +250,38 @@ export default function App() {
     return path
   }
 
+  const saveMobileCard = async (draft: {
+    frontHtml: string; backHtml: string; partition: string | null
+    favorite: boolean; inReview: boolean
+    images: { dataUrl: string; side: 'front' | 'back' }[]
+  }) => {
+    if (!vaultPath || !data) return
+    let frontHtml = draft.frontHtml
+    let backHtml = draft.backHtml
+    const imagePaths: string[] = []
+    for (let i = 0; i < draft.images.length; i++) {
+      const path = `assets/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}.webp`
+      await storage.writeBinary(join(vaultPath, path), draft.images[i].dataUrl.split(',')[1] || '')
+      setAssetUrls((prev) => ({ ...prev, [path]: draft.images[i].dataUrl }))
+      imagePaths.push(path)
+      frontHtml = frontHtml.replace(`__IMG${i}__`, path)
+      backHtml = backHtml.replace(`__IMG${i}__`, path)
+    }
+    const card: Card = {
+      ...makeCard(data.noteTypes.types[0]?.id ?? 'standard', draft.partition, deviceId),
+      front: frontHtml, back: backHtml, remark: '', images: imagePaths,
+      favorite: draft.favorite, inReview: draft.inReview,
+    }
+    await saveCard(storage, vaultPath, card, deviceId)
+    await reload(vaultPath)
+    setView('browse')
+    notify('卡片已保存')
+  }
+
   const startReview = () => {
-    const pool = visibleCards.filter((c) => isDue(c, todayStr()))
-    setReviewQueue(shuffle(pool))
+    if (!data) return
+    const pool = buildRegularQueue(data.cards, todayStr(), data.settings.dailyNewLimit)
+    setReviewQueue(pool)
     setReviewKey((k) => k + 1)
     setDetailCard(null)
     setView('review')
@@ -218,6 +293,13 @@ export default function App() {
     await saveCard(storage, vaultPath, next, deviceId)
     await appendReview(storage, vaultPath, deviceId, log)
     await reload(vaultPath)
+  }
+
+  const saveSettingsNow = async (s: Settings) => {
+    if (!vaultPath) return
+    await saveSettings(storage, vaultPath, s)
+    await reload(vaultPath)
+    notify('设置已保存')
   }
 
   if (loading) return <div className="loading">正在加载知识库…</div>
@@ -246,13 +328,15 @@ export default function App() {
         <button className="btn sm ghost" title="在资源管理器中打开" onClick={() => storage.openFolder(vaultPath)}>打开</button>
         <button className="btn sm ghost" onClick={chooseVault}>切换知识库</button>
         <div className="spacer" />
-        <button className="btn" onClick={() => setFilterOpen(true)}>⚙ 自定义范围</button>
+        <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置/统计</button>
+        <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 选择范围</button>
+        <button className="btn sm" onClick={() => setView('mobile')}>📱 快速录题</button>
         <button className="btn primary" onClick={() => {
           setEditingCard(makeCard(data.noteTypes.types[0]?.id ?? 'standard', selectedNode, deviceId))
           setDetailCard(null)
           setView('editor')
         }}>＋ 新增卡片</button>
-        <button className="btn primary" onClick={startReview}>▶ 开始回顾</button>
+        <button className="btn primary" onClick={startReview}>▶ 常规复习</button>
       </header>
 
       <div className="main">
@@ -279,9 +363,11 @@ export default function App() {
               onClearScope={() => { setFilterScope(null); setFilterCardIds(null) }}
               onOpen={setDetailCard}
               onToggleFavorite={toggleFavorite}
+              onToggleReview={toggleReview}
               onEdit={(c) => { setEditingCard(c); setDetailCard(null); setView('editor') }}
               onDelete={async (c) => { await deleteCard(storage, vaultPath, c.id); await reload(vaultPath) }}
               onBatchFavorite={batchFavorite}
+              onBatchReview={batchReview}
               onBatchDelete={batchDelete}
             />
           )}
@@ -302,8 +388,19 @@ export default function App() {
               queue={reviewQueue}
               assetUrls={assetUrls}
               onRate={rateCard}
-              onExit={() => { setView('browse'); setDetailCard(null) }}
+              onExit={() => setView('browse')}
               onEdit={(c) => { setEditingCard(c); setView('editor') }}
+            />
+          )}
+          {view === 'quick' && (
+            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onExit={() => setView('browse')} />
+          )}
+          {view === 'mobile' && (
+            <MobileCapture
+              tree={data.tree}
+              lastPartition={localStorage.getItem('hc:lastPartition')}
+              onSave={saveMobileCard}
+              onCancel={() => setView('browse')}
             />
           )}
         </main>
@@ -316,7 +413,17 @@ export default function App() {
           initialScope={filterScope}
           initialCardIds={filterCardIds}
           onApply={applyFilter}
+          onQuickReview={startQuickReview}
           onClose={() => setFilterOpen(false)}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsPanel
+          settings={data.settings}
+          logs={logs}
+          cards={data.cards}
+          onSaveSettings={saveSettingsNow}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
       {detailCard && (
@@ -325,6 +432,7 @@ export default function App() {
           noteType={data.noteTypes.types.find((t) => t.id === detailCard.type)}
           assetUrls={assetUrls}
           onToggleFavorite={toggleFavorite}
+          onToggleReview={toggleReview}
           onEdit={(c) => { setEditingCard(c); setDetailCard(null); setView('editor') }}
           onClose={() => setDetailCard(null)}
         />

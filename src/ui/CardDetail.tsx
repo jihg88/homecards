@@ -7,11 +7,12 @@ interface Props {
   noteType?: NoteType
   assetUrls: Record<string, string>
   onToggleFavorite: (card: Card) => void
+  onToggleReview: (card: Card) => void
   onEdit: (card: Card) => void
   onClose: () => void
 }
 
-export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite, onEdit, onClose }: Props) {
+export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite, onToggleReview, onEdit, onClose }: Props) {
   const [showBack, setShowBack] = useState(false)
   const fields = noteType?.fields ?? ['front', 'back', 'remark']
   const html = (key: string) => ({ __html: resolveHtml(card[key as keyof Card] as string || '', assetUrls) })
@@ -24,6 +25,9 @@ export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite
           <div className="spacer" />
           <button className={`icon-btn ${card.favorite ? 'star' : ''}`} title="收藏" onClick={() => onToggleFavorite(card)}>
             {card.favorite ? '★ 已收藏' : '☆ 收藏'}
+          </button>
+          <button className={`icon-btn ${card.inReview ? '' : ''}`} title="背诵牌组" onClick={() => onToggleReview(card)}>
+            {card.inReview ? '📚 在背诵' : '📕 加入背诵'}
           </button>
           <button className="icon-btn" title="关闭" onClick={onClose}>✕</button>
         </div>

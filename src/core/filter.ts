@@ -1,5 +1,6 @@
 // 分区范围 / 今日任务计算（交接指引 §6.1）
 import type { Card, Tree } from './model'
+import { shuffle } from './shuffle'
 
 /** 某分区及其所有子孙的 id（含自身） */
 export function descendantsOf(tree: Tree, nodeId: string): string[] {
@@ -34,7 +35,23 @@ export function cardsInScope(cards: Card[], tree: Tree, scopeIds: string[] | nul
 
 /** 今日任务：收藏 且 到期 */
 export function isDue(card: Card, today: string): boolean {
-  return card.favorite && card.sched.due <= today
+  return card.inReview && card.sched.due <= today
+}
+
+/** 常规复习队列：到期复习卡全量 + 随机新卡（不超过每日上限） */
+export function buildRegularQueue(cards: Card[], today: string, dailyNewLimit: number): Card[] {
+  const dueReview = cards.filter((c) => c.inReview && c.sched.reps > 0 && c.sched.due <= today)
+  const newCards = cards.filter((c) => c.inReview && c.sched.reps === 0)
+  const pickedNew = shuffle(newCards).slice(0, Math.max(0, dailyNewLimit))
+  return shuffle([...dueReview, ...pickedNew])
+}
+
+export function reviewPoolCount(cards: Card[]): number {
+  return cards.filter((c) => c.inReview).length
+}
+
+export function newCardCount(cards: Card[]): number {
+  return cards.filter((c) => c.inReview && c.sched.reps === 0).length
 }
 
 export function dueCards(cards: Card[], today: string): Card[] {

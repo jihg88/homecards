@@ -1,0 +1,124 @@
+import { useMemo, useState } from 'react'
+import type { Card, ReviewLog, Settings } from '../core/model'
+import { RATING_LABELS, todayStr } from '../core/model'
+
+interface Props {
+  settings: Settings
+  logs: ReviewLog[]
+  cards: Card[]
+  onSaveSettings: (s: Settings) => void
+  onClose: () => void
+}
+
+export default function SettingsPanel({ settings, logs, cards, onSaveSettings, onClose }: Props) {
+  const [tab, setTab] = useState<'settings' | 'stats'>('settings')
+  const [draft, setDraft] = useState<Settings>({ ...settings })
+
+  const stats = useMemo(() => {
+    const today = todayStr()
+    const todayLogs = logs.filter((l) => l.at.slice(0, 10) === today)
+    const byRating: Record<string, number> = {}
+    for (const l of logs) byRating[l.rating] = (byRating[l.rating] || 0) + 1
+    const byCard: Record<string, number> = {}
+    for (const l of logs) byCard[l.card] = (byCard[l.card] || 0) + 1
+    const top = Object.entries(byCard)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([id, count]) => ({ id, count, front: cards.find((c) => c.id === id)?.front.replace(/<[^>]*>/g, '').slice(0, 30) ?? id }))
+    return {
+      total: logs.length,
+      today: todayLogs.length,
+      byRating,
+      inReview: cards.filter((c) => c.inReview).length,
+      newCards: cards.filter((c) => c.inReview && c.sched.reps === 0).length,
+      top,
+    }
+  }, [logs, cards])
+
+  return (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="modal">
+        <div className="modal-head">
+          <span>设置与学习统计</span>
+          <div className="spacer" />
+          <button className="icon-btn" onClick={onClose}>✕</button>
+        </div>
+        <div className="modal-body">
+          <div className="tabs">
+            <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>设置</button>
+            <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>学习统计</button>
+          </div>
+
+          {tab === 'settings' ? (
+            <>
+              <div className="settings-row">
+                <div>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={draft.favoriteSyncsReview}
+                      onChange={(e) => setDraft({ ...draft, favoriteSyncsReview: e.target.checked })}
+                    />
+                    一键收藏同步背诵
+                  </label>
+                  <div className="desc">启用后，点「加入收藏」会同时把卡片加入背诵牌组；关闭则收藏与背诵完全独立。</div>
+                </div>
+              </div>
+              <div className="settings-row">
+                <div>
+                  <label className="checkbox">常规复习每日新学上限</label>
+                  <div className="desc">每天从背诵牌组的新卡中随机抽取这么多张进入复习；到期复习卡不受限制。</div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="999"
+                    value={draft.dailyNewLimit}
+                    onChange={(e) => setDraft({ ...draft, dailyNewLimit: Math.max(0, Number(e.target.value) || 0) })}
+                    style={{ marginTop: 8, padding: 6, width: 120 }}
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="stats-grid">
+                <div className="stat-card"><b>{stats.today}</b><span>今日复习</span></div>
+                <div className="stat-card"><b>{stats.total}</b><span>累计复习</span></div>
+                <div className="stat-card"><b>{stats.inReview}</b><span>背诵牌组</span></div>
+                <div className="stat-card"><b>{stats.newCards}</b><span>待学新卡</span></div>
+              </div>
+              <div className="field-label">评分分布（全部）</div>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
+                {(['pass', 'uncertain', 'sure', 'mastered'] as const).map((r) => (
+                  <span key={r} className="scope-tag" style={{ background: '#f1f5f9', color: '#334155' }}>
+                    {RATING_LABELS[r]} {stats.byRating[r] || 0}
+                  </span>
+                ))}
+              </div>
+              <div className="field-label">复习次数最多的卡片</div>
+              {stats.top.length === 0 ? <p className="hint">还没有复习记录。</p> : (
+                <div className="filter-list">
+                  {stats.top.map((t) => (
+                    <div className="filter-item" key={t.id}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.front || '（空白）'}</span>
+                      <div className="spacer" />
+                      <small>{t.count} 次</small>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        <div className="modal-foot">
+          <span className="hint">统计来自所有设备的 reviews/*.jsonl 累加</span>
+          <div className="spacer" />
+          <button className="btn" onClick={onClose}>关闭</button>
+          {tab === 'settings' && (
+            <button className="btn primary" onClick={() => { onSaveSettings(draft); onClose() }}>保存设置</button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

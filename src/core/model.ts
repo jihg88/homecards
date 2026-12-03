@@ -28,6 +28,7 @@ export interface Card {
   type: string
   partition: string | null
   favorite: boolean
+  inReview: boolean // 是否加入背诵牌组（与收藏独立）
   front: string
   back: string
   remark: string
@@ -45,6 +46,18 @@ export interface NoteType {
 
 export interface NoteTypes {
   types: NoteType[]
+}
+
+export interface Settings {
+  version: number
+  favoriteSyncsReview: boolean // 收藏时自动加入背诵牌组
+  dailyNewLimit: number        // 常规复习每天随机新学上限
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  version: 1,
+  favoriteSyncsReview: true,
+  dailyNewLimit: 20,
 }
 
 export interface ReviewLog {
@@ -94,6 +107,7 @@ export function makeCard(type: string, partition: string | null, deviceId: strin
     type,
     partition,
     favorite: false,
+    inReview: false,
     front: '',
     back: '',
     remark: '',

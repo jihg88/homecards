@@ -13,9 +13,11 @@ interface Props {
   onClearScope: () => void
   onOpen: (card: Card) => void
   onToggleFavorite: (card: Card) => void
+  onToggleReview: (card: Card) => void
   onEdit: (card: Card) => void
   onDelete: (card: Card) => void
   onBatchFavorite: (cards: Card[], favorite: boolean) => void
+  onBatchReview: (cards: Card[], inReview: boolean) => void
   onBatchDelete: (cards: Card[]) => void
 }
 
@@ -32,7 +34,7 @@ function partitionName(tree: Tree, id: string | null): string {
 
 export default function CardList({
   cards, allCards, tree, assetUrls, title, scopeLabel, onClearScope,
-  onOpen, onToggleFavorite, onEdit, onDelete, onBatchFavorite, onBatchDelete,
+  onOpen, onToggleFavorite, onToggleReview, onEdit, onDelete, onBatchFavorite, onBatchReview, onBatchDelete,
 }: Props) {
   const [batch, setBatch] = useState(false)
   const [checked, setChecked] = useState<Set<string>>(new Set())
@@ -65,6 +67,8 @@ export default function CardList({
           <span className="substat">已选 {selected.length} 张</span>
           <button className="btn sm" onClick={() => onBatchFavorite(selected, true)}>批量收藏</button>
           <button className="btn sm" onClick={() => onBatchFavorite(selected, false)}>取消收藏</button>
+          <button className="btn sm" onClick={() => onBatchReview(selected, true)}>加入背诵</button>
+          <button className="btn sm" onClick={() => onBatchReview(selected, false)}>移出背诵</button>
           <button className="btn sm danger" onClick={() => {
             if (window.confirm(`确定删除选中的 ${selected.length} 张卡片？`)) onBatchDelete(selected)
           }}>批量删除</button>
@@ -85,9 +89,14 @@ export default function CardList({
                 )}
                 <button
                   className={`fav ${card.favorite ? 'on' : ''}`}
-                  title={card.favorite ? '取消收藏' : '收藏（加入复习池）'}
+                  title={card.favorite ? '取消收藏' : '加入收藏'}
                   onClick={(e) => { e.stopPropagation(); onToggleFavorite(card) }}
                 >{card.favorite ? '★' : '☆'}</button>
+                <button
+                  className={`fav review ${card.inReview ? 'on' : ''}`}
+                  title={card.inReview ? '移出背诵牌组' : '加入背诵牌组'}
+                  onClick={(e) => { e.stopPropagation(); onToggleReview(card) }}
+                >{card.inReview ? '📚' : '📕'}</button>
                 {thumb && <img className="card-thumb" src={thumb} alt="" />}
                 <div className="card-main">
                   <div className="card-preview">{stripHtml(card.front) || '（空白卡片）'}</div>

@@ -1,0 +1,101 @@
+import { useState } from 'react'
+import type { Card } from '../core/model'
+import { shuffle } from '../core/shuffle'
+import { resolveHtml } from '../storage/vault'
+
+interface Props {
+  cards: Card[]
+  assetUrls: Record<string, string>
+  onExit: () => void
+}
+
+function pickNext(pool: Card[], skipped: Set<string>): Card | null {
+  if (pool.length === 0) return null
+  const available = pool.filter((c) => !skipped.has(c.id))
+  const source = available.length ? available : pool
+  return source[Math.floor(Math.random() * source.length)]
+}
+
+/** 临时复习：从选定范围复制牌库，随机抽卡；过=本轮跳过，掌握=移出牌库，直到牌库为空 */
+export default function QuickReviewView({ cards, assetUrls, onExit }: Props) {
+  const [pool, setPool] = useState<Card[]>(() => shuffle(cards))
+  const [skipped, setSkipped] = useState<Set<string>>(() => new Set())
+  const [current, setCurrent] = useState<Card | null>(() => pickNext(shuffle(cards), new Set()))
+  const [showBack, setShowBack] = useState(false)
+  const [round, setRound] = useState(1)
+  const [passed, setPassed] = useState(0)
+  const [mastered, setMastered] = useState(0)
+
+  const html = (key: string) => ({ __html: resolveHtml((current?.[key as keyof Card] as string) || '', assetUrls) })
+
+  const handlePass = () => {
+    if (!current) return
+    const nextSkipped = new Set(skipped).add(current.id)
+    const exhausted = pool.every((c) => nextSkipped.has(c.id))
+    const finalSkipped = exhausted ? new Set<string>() : nextSkipped
+    setSkipped(finalSkipped)
+    if (exhausted) setRound((r) => r + 1)
+    setPassed((p) => p + 1)
+    setCurrent(pickNext(pool, finalSkipped))
+    setShowBack(false)
+  }
+
+  const handleMaster = () => {
+    if (!current) return
+    const nextPool = pool.filter((c) => c.id !== current.id)
+    setPool(nextPool)
+    setSkipped(new Set())
+    setMastered((m) => m + 1)
+    setCurrent(pickNext(nextPool, new Set()))
+    setShowBack(false)
+  }
+
+  if (pool.length === 0 || !current) {
+    return (
+      <div className="review">
+        <div className="empty">
+          <h2>临时牌库已清空 🎉</h2>
+          <p>掌握 {mastered} 张 · 过 {passed} 次 · 共 {round} 轮</p>
+          <button className="btn primary" onClick={onExit}>返回浏览</button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="review">
+      <div className="review-head">
+        <span className="crumb">临时复习</span>
+        <span className="substat">牌库剩余 {pool.length} 张 · 第 {round} 轮 · 过 {passed} / 掌握 {mastered}</span>
+        <div className="spacer" />
+        <button className="btn" onClick={onExit}>结束</button>
+      </div>
+      <div className="progress"><div style={{ width: `${((cards.length - pool.length) / cards.length) * 100}%` }} /></div>
+      <div className="review-card">
+        <div className="face" dangerouslySetInnerHTML={html('front')} />
+        {showBack && (
+          <>
+            <div className="face-divider" style={{ width: '100%' }} />
+            <div className="face" dangerouslySetInnerHTML={html('back')} />
+            {current.remark && <div className="remark" style={{ marginTop: 16, textAlign: 'left' }} dangerouslySetInnerHTML={html('remark')} />}
+          </>
+        )}
+      </div>
+      {!showBack ? (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
+          <button className="btn primary" style={{ padding: '10px 32px' }} onClick={() => setShowBack(true)}>显示背面</button>
+        </div>
+      ) : (
+        <div className="review-actions" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+          <button className="rate-btn uncertain" onClick={handlePass}>
+            <strong>过</strong><small>本轮跳过，留在牌库</small>
+          </button>
+          <button className="rate-btn mastered" onClick={handleMaster}>
+            <strong>掌握</strong><small>移出临时牌库</small>
+          </button>
+        </div>
+      )}
+      <p className="hint" style={{ textAlign: 'center', marginTop: 12 }}>临时复习不写入记忆曲线日志，只影响本次牌库。</p>
+    </div>
+  )
+}
