@@ -1,8 +1,14 @@
 {
   "name": "homecards",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "HomeCards 家庭卡片库 - 本地优先的多端闪卡笔记软件",
+  "author": {
+    "name": "jihg88",
+    "email": "1758264188@qq.com"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/jihg88/homecards",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -29,8 +35,18 @@
     ],
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "portable", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "nsis": {
