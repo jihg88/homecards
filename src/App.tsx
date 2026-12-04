@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Card, DeckOption, Rating, ReviewLog, Settings, TreeNode } from './core/model'
 import { addDays, makeCard, todayStr, uid } from './core/model'
-import { buildRegularQueue, cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
+import { buildRegularQueue, buildStudyQueue, cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
 import { applyRating } from './core/scheduling'
 import { getStorage, join } from './storage/VaultStorage'
 import {
@@ -25,7 +25,7 @@ import SyncPanel from './ui/SyncPanel'
 import type { UserInfo } from './storage/users'
 import type { DeckStateFile } from './storage/decks'
 import {
-  loadDeckState, setCardOverride, setDeckOption, setDeckPaused, toggleSubscribe, resolveReviewIds,
+  loadDeckState, setCardOverride, setDeckOption, setDeckPaused, toggleSubscribe, resolveReviewIds, computeSubStates,
 } from './storage/decks'
 import {
   addUser, currentUser, listUsers, removeUser, renameUser, switchUser,
@@ -60,7 +60,7 @@ export default function App() {
   const [users, setUsers] = useState<UserInfo[]>([])
   const [userOpen, setUserOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [deckState, setDeckState] = useState<DeckStateFile>({ version: 1, subscribed: [], options: {}, cardOverrides: {} })
+  const [deckState, setDeckState] = useState<DeckStateFile>({ version: 1, subscribed: [], unsubscribed: [], options: {}, cardOverrides: {} })
   const [syncOpen, setSyncOpen] = useState(false)
   const [studyNode, setStudyNode] = useState<string | null>(null)
   const viewStack = useRef<View[]>([])
@@ -135,7 +135,7 @@ export default function App() {
     // 订阅 + 卡片 override 计算 inReview（内存层派生，避免与订阅语义冲突）
     const parts: Record<string, string | null> = {}
     for (const c of d.cards) parts[c.id] = c.partition
-    const resolved = resolveReviewIds(parts, ds, (id) => descendantsOf(d.tree, id))
+    const resolved = resolveReviewIds(parts, ds, d.tree)
     const cards = d.cards.map((c) => ({ ...c, inReview: resolved.has(c.id) }))
     setData({ ...d, cards })
     setDeckState(ds)
@@ -381,6 +381,11 @@ export default function App() {
     }
   }
 
+  const subStates = useMemo(
+    () => (data ? computeSubStates(data.tree, deckState) : {}),
+    [data, deckState],
+  )
+
   const deckSubscribed = (nodeId: string): boolean => {
     if (!data) return false
     let cur: string | null = nodeId
@@ -605,7 +610,8 @@ export default function App() {
     setStudyNode(nodeId)
     const opt = nodeId ? deckState.options[nodeId] : undefined
     const limit = opt?.dailyNew ?? data.settings.dailyNewLimit
-    const queue = buildRegularQueue(pool, todayStr(), limit).filter((c) => !opt?.paused)
+    // 暂停计划的分区不抽新卡与复习；但仍可查看
+    const queue = opt?.paused ? [] : buildStudyQueue(pool, todayStr(), limit)
     setReviewQueue(queue.length ? queue : pool.filter((c) => c.inReview))
     setReviewKey((k) => k + 1)
     navigate('review')
@@ -621,10 +627,10 @@ export default function App() {
 
   // 记忆模式分区操作
   const doToggleSubscribe = async (nodeId: string, on: boolean) => {
-    if (!vaultPath) return
-    await toggleSubscribe(storage, vaultPath, userId, nodeId, on)
+    if (!vaultPath || !data) return
+    await toggleSubscribe(storage, vaultPath, userId, nodeId, on, (id) => descendantsOf(data.tree, id))
     await reload(vaultPath)
-    notify(on ? '已订阅该分区（含子分区）' : '已取消订阅')
+    notify(on ? '已订阅该分区（含子分区）' : '已取消该分区订阅')
   }
   const doSetOption = async (nodeId: string, opt: DeckOption) => {
     if (!vaultPath) return
@@ -684,7 +690,7 @@ export default function App() {
   }
 
   return (
-    <div className={`app ${view === 'review' || view === 'quick' ? 'focus-mode' : ''}`}>
+    <div className={`app ${view === 'review' || view === 'quick' ? 'focus-mode' : ''} ${view === 'memory' ? 'mode-memory' : 'mode-browse'}`}>
       <header className="topbar">
         {viewStack.current.length > 0 && (
           <button className="btn back-btn" title="返回上一页" onClick={goBack}>← 返回</button>
@@ -703,21 +709,20 @@ export default function App() {
           </>
         )}
         <div className="spacer" />
-        <button className="btn sm" onClick={() => {
-          if (view === 'memory') { viewStack.current = []; setView('browse') }
-          else { viewStack.current = []; setView('memory') }
-        }}>{view === 'memory' ? '📖 预览模式' : '🧠 记忆模式'}</button>
-        {view !== 'memory' && (
-          <>
-            <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
-            <button className="btn primary" onClick={() => navigate('mobile')}>＋ 制卡</button>
-          </>
-        )}
-        <button className="btn sm" onClick={() => setSyncOpen(true)} title="本地点对点同步">🔄 同步</button>
+        <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置</button>
         <button className="btn sm" onClick={() => setUserOpen(true)}>
           👤 {users.find((u) => u.id === userId)?.name ?? '用户'}
         </button>
-        <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置</button>
+        <button className="btn sm" onClick={() => setSyncOpen(true)} title="本地点对点同步">🔄 同步</button>
+        {view !== 'memory' ? (
+          <>
+            <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
+            <button className="btn" onClick={() => navigate('mobile')}>＋ 制卡</button>
+            <button className="btn accent" onClick={() => { viewStack.current = []; setView('memory') }}>🧠 记忆模式</button>
+          </>
+        ) : (
+          <button className="btn accent" onClick={() => { viewStack.current = []; setView('browse') }}>📖 预览模式</button>
+        )}
       </header>
 
       <div className="main">
@@ -734,7 +739,7 @@ export default function App() {
           onRename={renameNode}
           onReparent={reparentNode}
           onDelete={deleteNode}
-          subscribedIds={deckState.subscribed}
+          subStates={subStates}
           onToggleSubscribe={doToggleSubscribe}
         />}
 

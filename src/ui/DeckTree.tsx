@@ -17,7 +17,8 @@ interface Props {
   onRename: (node: TreeNode, name: string) => void
   onReparent: (node: TreeNode, parentId: string | null) => void
   onDelete: (node: TreeNode) => void
-  subscribedIds?: string[]
+  subscribedIds?: string[]                     // 兼容保留
+  subStates?: Record<string, { effective: boolean; excepted: boolean }>
   onToggleSubscribe?: (nodeId: string, on: boolean) => void
 }
 
@@ -31,8 +32,9 @@ function buildRows(tree: Tree, parentId: string | null, depth: number): Row[] {
 export default function DeckTree({
   tree, cards, selectedId, filterActive, mobileOpen, onCloseMobile,
   onSelect, onForceSelect, onAddChild, onRename, onReparent, onDelete,
-  subscribedIds = [], onToggleSubscribe,
+  subscribedIds = [], subStates, onToggleSubscribe,
 }: Props) {
+  const subOf = (id: string) => subStates?.[id] ?? { effective: subscribedIds.includes(id), excepted: false }
   const dialog = useDialog()
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(tree.nodes.map((n) => n.id)))
   const [reparenting, setReparenting] = useState<TreeNode | null>(null)
@@ -152,15 +154,20 @@ export default function DeckTree({
                 {filterActive && (
                   <button className="btn sm jump-btn" title="强制跳转到该分区并清除筛选" onClick={() => onForceSelect(node.id)}>↪ 跳转</button>
                 )}
-                {onToggleSubscribe && (
-                  <button
-                    className={`sub-btn ${subscribedIds.includes(node.id) ? 'on' : ''}`}
-                    title={subscribedIds.includes(node.id) ? '已订阅（含子分区），点击取消订阅' : '订阅此分区（含子分区），加入记忆模式'}
-                    onClick={() => onToggleSubscribe(node.id, !subscribedIds.includes(node.id))}
-                  >
-                    {subscribedIds.includes(node.id) ? '🔔' : '🔕'}
-                  </button>
-                )}
+                {onToggleSubscribe && (() => {
+                  const s = subOf(node.id)
+                  return (
+                    <button
+                      className={`sub-btn ${s.effective ? 'on' : ''} ${s.excepted ? 'excepted' : ''}`}
+                      title={s.excepted
+                        ? '父分区已订阅，此分区被单独取消（点击恢复订阅）'
+                        : s.effective ? '已订阅（含子分区），点击取消订阅' : '订阅此分区（含子分区），加入记忆模式'}
+                      onClick={() => onToggleSubscribe(node.id, !s.effective)}
+                    >
+                      {s.effective ? '🔔' : s.excepted ? '🔕' : '♢'}
+                    </button>
+                  )
+                })()}
                 <button className="icon-btn" title="分区操作" onClick={() => setMenuNode(node)}>⚙</button>
               </span>
             </div>
@@ -177,8 +184,8 @@ export default function DeckTree({
               <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenuNode(null); onAddChild(menuNode.id) }}>＋ 新建子分区</button>
               <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { openReparent(menuNode); setMenuNode(null) }}>⇄ 移动到其他分区</button>
               {onToggleSubscribe && (
-                <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { onToggleSubscribe(menuNode.id, !subscribedIds.includes(menuNode.id)); setMenuNode(null) }}>
-                  {subscribedIds.includes(menuNode.id) ? '🔕 取消订阅' : '🔔 订阅此分区'}
+                <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { onToggleSubscribe(menuNode.id, !subOf(menuNode.id).effective); setMenuNode(null) }}>
+                  {subOf(menuNode.id).effective ? '🔕 取消订阅' : '🔔 订阅此分区'}
                 </button>
               )}
               <button className="btn danger" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenuNode(null); remove(menuNode) }}>🗑 删除分区</button>

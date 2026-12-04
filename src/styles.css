@@ -364,13 +364,39 @@ img { max-width: 100%; }
 .memory-summary-item b { display: block; font-size: 28px; }
 .memory-summary-item span { font-size: 12px; color: var(--muted); }
 .memory-summary-item .blue { color: #2563eb; } .memory-summary-item .red { color: #dc2626; } .memory-summary-item .green { color: #16a34a; }
+/* 两种模式的整体底色区分 */
+.app.mode-memory { background: linear-gradient(180deg, #eef2ff 0%, #f5f3ff 100%); }
+.app.mode-memory .topbar { background: linear-gradient(90deg, #4f46e5, #7c3aed); border-bottom-color: transparent; }
+.app.mode-memory .topbar .logo, .app.mode-memory .topbar .vault-path { color: #eef2ff; }
+.app.mode-memory .topbar .btn.sm { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.25); }
+.app.mode-memory .topbar .btn.sm:hover { background: rgba(255,255,255,.24); }
+.app.mode-memory .memory-view .crumb { color: #4f46e5; }
+/* 突出的强调按钮（记忆模式 / 预览模式切换） */
+.btn.accent { background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; border: none; font-weight: 600; box-shadow: 0 2px 8px rgba(99,102,241,.4); }
+.btn.accent:hover { filter: brightness(1.08); }
+.app.mode-memory .topbar .btn.accent { background: #fff; color: #5b21b6; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+
+/* 快速学习：全部卡片整条不做黑框，用底色突出 */
+.memory-quick { display: flex; align-items: center; gap: 12px; background: linear-gradient(135deg, #eef2ff, #f5f3ff); border: 1px solid #ddd6fe; border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+.quick-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.quick-info b { font-size: 16px; color: #3730a3; }
+.quick-info .hint { margin: 0; }
+.btn.quick-study { margin-left: auto; flex: 0 0 auto; background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; border: none; font-weight: 700; font-size: 15px; padding: 12px 22px; border-radius: 10px; box-shadow: 0 3px 10px rgba(99,102,241,.4); }
+.btn.quick-study:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.quick-study:disabled { background: #cbd5e1; box-shadow: none; cursor: not-allowed; }
+@media (max-width: 720px) {
+  .memory-quick { flex-wrap: wrap; }
+  .btn.quick-study { width: 100%; margin-left: 0; }
+}
+
 .memory-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 12px; font-size: 13px; color: #334155; }
 .memory-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .memory-legend .lg { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .memory-legend .lg.blue { background: #3b82f6; } .memory-legend .lg.red { background: #ef4444; } .memory-legend .lg.green { background: #22c55e; }
 .memory-legend .hint { font-size: 11px; color: var(--muted); flex-basis: 100%; margin: 0; }
-.sub-btn { background: transparent; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; padding: 2px 6px; cursor: pointer; line-height: 1.4; }
-.sub-btn.on { background: #fef3c7; border-color: #fcd34d; }
+.sub-btn { background: transparent; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; padding: 2px 6px; cursor: pointer; line-height: 1.4; color: var(--muted); }
+.sub-btn.on { background: #fef3c7; border-color: #fcd34d; color: #92400e; }
+.sub-btn.excepted { background: #f1f5f9; border-color: #cbd5e1; color: #94a3b8; font-style: italic; }
 .memory-tree { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); }
 .memory-row { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
 .memory-row:last-child { border-bottom: none; }

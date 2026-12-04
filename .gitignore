@@ -12,3 +12,10 @@ android/captures/
 android/.idea/
 android/app/src/main/assets/public/
 *.iml
+
+# 知识库数据（个人卡片/图片，绝不入库）
+vault/
+.syncthing/
+# 同步与本地配置
+sync/
+*.local.json

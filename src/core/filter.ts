@@ -46,6 +46,26 @@ export function buildRegularQueue(cards: Card[], today: string, dailyNewLimit: n
   return shuffle([...dueReview, ...pickedNew])
 }
 
+/**
+ * 记忆模式学习队列（参考 Anki 父牌组学习顺序）：
+ * 1) 学习中（当天短周期、已到点）优先，按上次复习时间
+ * 2) 到期复习卡，按到期日由早到晚
+ * 3) 新卡，随机抽取且不超过每日上限
+ * 这样"快速学习"是有确定顺序的，不会像纯随机那样乱。
+ */
+export function buildStudyQueue(cards: Card[], today: string, dailyNewLimit: number): Card[] {
+  const pool = cards.filter((c) => c.inReview)
+  const learning = pool
+    .filter((c) => c.sched.reps > 0 && c.sched.interval === 0)
+    .sort((a, b) => (a.sched.lastReviewed ?? '').localeCompare(b.sched.lastReviewed ?? ''))
+  const review = pool
+    .filter((c) => c.sched.reps > 0 && c.sched.interval > 0 && c.sched.due <= today)
+    .sort((a, b) => a.sched.due.localeCompare(b.sched.due))
+  const fresh = pool.filter((c) => c.sched.reps === 0)
+  const pickedNew = shuffle(fresh).slice(0, Math.max(0, dailyNewLimit))
+  return [...learning, ...review, ...pickedNew]
+}
+
 export function reviewPoolCount(cards: Card[]): number {
   return cards.filter((c) => c.inReview).length
 }

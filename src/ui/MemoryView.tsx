@@ -129,7 +129,6 @@ export default function MemoryView({
         <span className="substat">按你的订阅与计划显示</span>
         <div className="spacer" />
         <button className="btn sm" onClick={resetView}>重置视图</button>
-        <button className="btn" onClick={onExit}>退出记忆模式</button>
       </div>
 
       <div className="memory-legend">
@@ -139,20 +138,15 @@ export default function MemoryView({
         <span className="hint">新卡=还没学过（受每日上限）；学习中=今天学过、还在当天短周期；复习=以前学过、今天到期</span>
       </div>
 
+      <div className="memory-quick">
+        <div className="quick-info">
+          <b>📚 全部卡片</b>
+          <span className="hint">今日任务：新卡 {allStat.newCount} · 学习中 {allStat.learningCount} · 复习 {allStat.reviewCount}</span>
+        </div>
+        <button className="btn quick-study" disabled={allStat.total === 0} onClick={() => onStudy(null)}>⚡ 快速学习</button>
+      </div>
+
       <div className="memory-tree">
-        <button
-          className={`memory-row root ${allStat.total === 0 ? 'faded' : ''}`}
-          onClick={() => allStat.total > 0 && onStudy(null)}
-        >
-          <span className="mem-arrow" />
-          <span className="mem-name">📚 全部卡片</span>
-          <span className="mem-stats">
-            {badge('新卡', allStat.newCount, 'blue')}
-            {badge('学习中', allStat.learningCount, 'red')}
-            {badge('复习', allStat.reviewCount, 'green')}
-          </span>
-          <button className="btn sm" onClick={(e) => { e.stopPropagation(); onStudy(null) }}>学习</button>
-        </button>
 
         {rows.map(({ node, depth, stat }) => {
           const hasChildren = tree.nodes.some((n) => n.parent === node.id && activeIds.has(n.id)) && descendantsOf(tree, node.id).some((id) => id !== node.id && activeIds.has(id))
