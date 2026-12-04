@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Card, Rating, ReviewLog, Settings, TreeNode } from './core/model'
-import { makeCard, todayStr, uid } from './core/model'
+import type { Card, DeckOption, Rating, ReviewLog, Settings, TreeNode } from './core/model'
+import { addDays, makeCard, todayStr, uid } from './core/model'
 import { buildRegularQueue, cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
 import { applyRating } from './core/scheduling'
 import { getStorage, join } from './storage/VaultStorage'
@@ -20,12 +20,18 @@ import SettingsPanel from './ui/SettingsPanel'
 import MobileCapture from './ui/MobileCapture'
 import { useDialog } from './ui/Dialogs'
 import UserDialog from './ui/UserDialog'
+import MemoryView from './ui/MemoryView'
+import SyncPanel from './ui/SyncPanel'
 import type { UserInfo } from './storage/users'
+import type { DeckStateFile } from './storage/decks'
+import {
+  loadDeckState, setCardOverride, setDeckOption, setDeckPaused, toggleSubscribe, resolveReviewIds,
+} from './storage/decks'
 import {
   addUser, currentUser, listUsers, removeUser, renameUser, switchUser,
 } from './storage/users'
 
-type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile'
+type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile' | 'memory'
 
 export default function App() {
   const dialog = useDialog()
@@ -54,6 +60,9 @@ export default function App() {
   const [users, setUsers] = useState<UserInfo[]>([])
   const [userOpen, setUserOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [deckState, setDeckState] = useState<DeckStateFile>({ version: 1, subscribed: [], options: {}, cardOverrides: {} })
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [studyNode, setStudyNode] = useState<string | null>(null)
   const viewStack = useRef<View[]>([])
 
   const navigate = useCallback((next: View) => {
@@ -81,8 +90,8 @@ export default function App() {
 
   // 打开弹窗时收起侧栏，避免手机上层级遮挡
   useEffect(() => {
-    if (filterOpen || userOpen || settingsOpen || detailCard) setSidebarOpen(false)
-  }, [filterOpen, userOpen, settingsOpen, detailCard])
+    if (filterOpen || userOpen || settingsOpen || detailCard || syncOpen) setSidebarOpen(false)
+  }, [filterOpen, userOpen, settingsOpen, detailCard, syncOpen])
 
   // 应用自定义字体大小
   useEffect(() => {
@@ -116,16 +125,25 @@ export default function App() {
     window.setTimeout(() => setToast(''), 2600)
   }, [])
 
-  const reload = useCallback(async (root: string, uidToUse = userId) => {
+  const reload = useCallback(async (root: string, uidToUse = userId): Promise<VaultData> => {
     const d = await loadVault(storage, root, uidToUse)
-    const [urls, reviewLogs] = await Promise.all([
+    const [urls, reviewLogs, ds] = await Promise.all([
       loadAssetUrls(storage, root, d.cards),
       loadReviewLogs(storage, root, uidToUse),
+      loadDeckState(storage, root, uidToUse),
     ])
-    setData(d)
+    // 订阅 + 卡片 override 覆盖 inReview（仅内存层，卡片文件的基准状态保留）
+    const base = new Set(d.cards.filter((c) => c.inReview).map((c) => c.id))
+    const parts: Record<string, string | null> = {}
+    for (const c of d.cards) parts[c.id] = c.partition
+    const resolved = resolveReviewIds(base, parts, ds, (id) => descendantsOf(d.tree, id))
+    const cards = d.cards.map((c) => ({ ...c, inReview: resolved.has(c.id) }))
+    setData({ ...d, cards })
+    setDeckState(ds)
     setAssetUrls(urls)
     setLogs(reviewLogs)
     setUsers(await listUsers(storage, root))
+    return { ...d, cards }
   }, [storage, userId])
 
   useEffect(() => {
@@ -137,7 +155,8 @@ export default function App() {
           const uidNow = await currentUser(storage, p)
           setUserId(uidNow)
           setVaultPathState(p)
-          await reload(p, uidNow)
+          const loaded = await reload(p, uidNow)
+          if (loaded.settings.defaultView === 'memory') setView('memory')
         }
       } catch (e) {
         notify(`加载知识库失败：${e instanceof Error ? e.message : String(e)}`)
@@ -347,10 +366,30 @@ export default function App() {
 
   const toggleReview = async (card: Card) => {
     if (!vaultPath) return
-    const next = { ...card, inReview: !card.inReview }
-    await saveCard(storage, vaultPath, next, deviceId, userId)
-    setDetailCard((prev) => (prev?.id === card.id ? next : prev))
+    const next = !card.inReview
+    await setCardOverride(storage, vaultPath, userId, card.id, next ? 'in' : 'out')
     await reload(vaultPath)
+    setDetailCard((prev) => (prev?.id === card.id ? { ...prev, inReview: next } : prev))
+  }
+
+  /** 忘记卡片：恢复到未学习状态（保留在背诵牌组，重新安排新学） */
+  const forgetCard = async (card: Card) => {
+    if (!vaultPath) return
+    const next = { ...card, sched: { ease: 2.5, interval: 0, due: todayStr(), reps: 0, lapses: card.sched.lapses, lastReviewed: null, learningStep: 0 } }
+    await saveCard(storage, vaultPath, next, deviceId, userId)
+    await reload(vaultPath)
+    setDetailCard((prev) => (prev?.id === card.id ? next : prev))
+    notify('已重置为未学习，等待重新安排')
+  }
+
+  /** 重新安排：N 天后复习 */
+  const rescheduleCard = async (card: Card, days: number) => {
+    if (!vaultPath) return
+    const next = { ...card, sched: { ...card.sched, interval: days, due: addDays(todayStr(), days) } }
+    await saveCard(storage, vaultPath, next, deviceId, userId)
+    await reload(vaultPath)
+    setDetailCard((prev) => (prev?.id === card.id ? next : prev))
+    notify(`已安排在 ${days} 天后复习`)
   }
 
   const batchFavorite = async (cards: Card[], favorite: boolean) => {
@@ -444,27 +483,48 @@ export default function App() {
     return path
   }
 
+  /** 把快速录题里的占位图与涂鸦遮罩落盘，返回替换后的 HTML/图片路径/遮罩映射 */
+  const persistMobileAssets = async (
+    draft: {
+      frontHtml: string; backHtml: string
+      images: { dataUrl: string; side: 'front' | 'back' }[]
+      doodleMasks?: Record<string, string>
+    },
+  ) => {
+    let frontHtml = draft.frontHtml
+    let backHtml = draft.backHtml
+    const imagePaths: string[] = []
+    const doodleMasks: Record<string, string> = {}
+    for (let i = 0; i < draft.images.length; i++) {
+      const path = `assets/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}.webp`
+      await storage.writeBinary(join(vaultPath!, path), draft.images[i].dataUrl.split(',')[1] || '')
+      setAssetUrls((prev) => ({ ...prev, [path]: draft.images[i].dataUrl }))
+      imagePaths.push(path)
+      frontHtml = frontHtml.replace(`__IMG${i}__`, path)
+      backHtml = backHtml.replace(`__IMG${i}__`, path)
+      const mask = draft.doodleMasks?.[`__IMG${i}__`]
+      if (mask) {
+        const maskPath = `assets/doodle-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}.webp`
+        await storage.writeBinary(join(vaultPath!, maskPath), mask.split(',')[1] || '')
+        setAssetUrls((prev) => ({ ...prev, [maskPath]: mask }))
+        doodleMasks[path] = maskPath
+      }
+    }
+    return { frontHtml, backHtml, imagePaths, doodleMasks }
+  }
+
   const saveMobileCard = async (draft: {
     type: string
     frontHtml: string; backHtml: string; partition: string | null
     favorite: boolean; inReview: boolean
     images: { dataUrl: string; side: 'front' | 'back' }[]
+    doodleMasks?: Record<string, string>
   }) => {
     if (!vaultPath || !data) return 0
-    let frontHtml = draft.frontHtml
-    let backHtml = draft.backHtml
-    const imagePaths: string[] = []
-    for (let i = 0; i < draft.images.length; i++) {
-      const path = `assets/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}.webp`
-      await storage.writeBinary(join(vaultPath, path), draft.images[i].dataUrl.split(',')[1] || '')
-      setAssetUrls((prev) => ({ ...prev, [path]: draft.images[i].dataUrl }))
-      imagePaths.push(path)
-      frontHtml = frontHtml.replace(`__IMG${i}__`, path)
-      backHtml = backHtml.replace(`__IMG${i}__`, path)
-    }
+    const { frontHtml, backHtml, imagePaths, doodleMasks } = await persistMobileAssets(draft)
     const card: Card = {
       ...makeCard(draft.type ?? 'standard', draft.partition, deviceId),
-      front: frontHtml, back: backHtml, remark: '', images: imagePaths,
+      front: frontHtml, back: backHtml, remark: '', images: imagePaths, doodleMasks,
       favorite: draft.favorite, inReview: draft.inReview,
     }
     await saveCard(storage, vaultPath, card, deviceId, userId)
@@ -480,28 +540,33 @@ export default function App() {
   const switchMobileToEditor = async (draft: {
     type: string; frontHtml: string; backHtml: string; partition: string | null
     images: { dataUrl: string; side: 'front' | 'back' }[]
+    doodleMasks?: Record<string, string>
   }) => {
     if (!vaultPath) return
-    let frontHtml = draft.frontHtml
-    let backHtml = draft.backHtml
-    const imagePaths: string[] = []
-    for (let i = 0; i < draft.images.length; i++) {
-      const path = `assets/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}.webp`
-      await storage.writeBinary(join(vaultPath, path), draft.images[i].dataUrl.split(',')[1] || '')
-      setAssetUrls((prev) => ({ ...prev, [path]: draft.images[i].dataUrl }))
-      imagePaths.push(path)
-      frontHtml = frontHtml.replace(`__IMG${i}__`, path)
-      backHtml = backHtml.replace(`__IMG${i}__`, path)
-    }
+    const { frontHtml, backHtml, imagePaths, doodleMasks } = await persistMobileAssets(draft)
     setEditingCard({
       ...makeCard(draft.type ?? 'standard', draft.partition, deviceId),
-      front: frontHtml, back: backHtml, images: imagePaths,
+      front: frontHtml, back: backHtml, images: imagePaths, doodleMasks,
     })
     navigate('editor')
   }
 
+  /** 取卡片所属分区最近绑定的选项组（向上找祖先），找不到用全局默认 */
+  const optionForCard = (card: Card): DeckOption | undefined => {
+    if (!data) return undefined
+    let cur: string | null = card.partition
+    const guard = new Set<string>()
+    while (cur && !guard.has(cur)) {
+      guard.add(cur)
+      if (deckState.options[cur]) return deckState.options[cur]
+      cur = data.tree.nodes.find((n) => n.id === cur)?.parent ?? null
+    }
+    return undefined
+  }
+
   const startReview = () => {
     if (!data) return
+    setStudyNode(null)
     const pool = buildRegularQueue(visibleCards, todayStr(), data.settings.dailyNewLimit)
     setReviewQueue(pool)
     setReviewKey((k) => k + 1)
@@ -509,12 +574,56 @@ export default function App() {
     navigate('review')
   }
 
+  /** 记忆模式：从某分区（含子孙）抽取新学+到期复习卡 */
+  const startMemoryStudy = (nodeId: string | null) => {
+    if (!data) return
+    const pool = cardsInBranch(data.cards, data.tree, nodeId)
+    setStudyNode(nodeId)
+    const opt = nodeId ? deckState.options[nodeId] : undefined
+    const limit = opt?.dailyNew ?? data.settings.dailyNewLimit
+    const queue = buildRegularQueue(pool, todayStr(), limit).filter((c) => !opt?.paused)
+    setReviewQueue(queue.length ? queue : pool.filter((c) => c.inReview))
+    setReviewKey((k) => k + 1)
+    navigate('review')
+  }
+
   const rateCard = async (card: Card, rating: Rating) => {
     if (!vaultPath) return
-    const { card: next, log } = applyRating(card, rating)
+    const { card: next, log } = applyRating(card, rating, optionForCard(card))
     await saveCard(storage, vaultPath, next, deviceId, userId)
     await appendReview(storage, vaultPath, deviceId, log, userId)
     await reload(vaultPath)
+  }
+
+  // 记忆模式分区操作
+  const doToggleSubscribe = async (nodeId: string, on: boolean) => {
+    if (!vaultPath) return
+    await toggleSubscribe(storage, vaultPath, userId, nodeId, on)
+    await reload(vaultPath)
+    notify(on ? '已订阅该分区（含子分区）' : '已取消订阅')
+  }
+  const doSetOption = async (nodeId: string, opt: DeckOption) => {
+    if (!vaultPath) return
+    await setDeckOption(storage, vaultPath, userId, nodeId, opt)
+    await reload(vaultPath)
+    notify('选项组已更新')
+  }
+  const doTogglePause = async (nodeId: string) => {
+    if (!vaultPath) return
+    const cur = deckState.options[nodeId]
+    await setDeckPaused(storage, vaultPath, userId, nodeId, !cur?.paused)
+    await reload(vaultPath)
+    notify(cur?.paused ? '计划已恢复' : '计划已暂停')
+  }
+
+  /** 卡片级取消/加入背诵（优先于订阅） */
+  const toggleCardReview = async (card: Card) => {
+    if (!vaultPath) return
+    const next = !card.inReview
+    await setCardOverride(storage, vaultPath, userId, card.id, next ? 'in' : 'out')
+    await reload(vaultPath)
+    setDetailCard((prev) => (prev?.id === card.id ? { ...prev, inReview: next } : prev))
+    notify(next ? '已加入背诵（单独标记）' : '已取消背诵（单独标记）')
   }
 
   const saveSettingsNow = async (s: Settings) => {
@@ -570,18 +679,27 @@ export default function App() {
           </>
         )}
         <div className="spacer" />
+        <button className="btn sm" onClick={() => {
+          if (view === 'memory') { viewStack.current = []; setView('browse') }
+          else { viewStack.current = []; setView('memory') }
+        }}>{view === 'memory' ? '📖 预览模式' : '🧠 记忆模式'}</button>
+        {view !== 'memory' && (
+          <>
+            <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
+            <button className="btn primary" onClick={() => navigate('mobile')}>＋ 制卡</button>
+            <button className="btn primary" onClick={startReview}>▶ 常规复习</button>
+          </>
+        )}
+        <button className="btn sm" onClick={() => setSyncOpen(true)} title="本地点对点同步">🔄 同步</button>
         <button className="btn sm" onClick={() => setUserOpen(true)}>
           👤 {users.find((u) => u.id === userId)?.name ?? '用户'}
         </button>
-        <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置/统计</button>
-        <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
-        <button className="btn primary" onClick={() => navigate('mobile')}>＋ 制卡</button>
-        <button className="btn primary" onClick={startReview}>▶ 常规复习</button>
+        <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置</button>
       </header>
 
       <div className="main">
-        {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
-        <DeckTree
+        {sidebarOpen && view !== 'memory' && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
+        {view !== 'memory' && <DeckTree
           tree={data.tree}
           cards={data.cards}
           selectedId={selectedNode}
@@ -593,9 +711,21 @@ export default function App() {
           onRename={renameNode}
           onReparent={reparentNode}
           onDelete={deleteNode}
-        />
+        />}
 
         <main className="content">
+          {view === 'memory' && (
+            <MemoryView
+              tree={data.tree}
+              cards={data.cards}
+              deckState={deckState}
+              onStudy={startMemoryStudy}
+              onToggleSubscribe={doToggleSubscribe}
+              onSetOption={doSetOption}
+              onTogglePause={doTogglePause}
+              onExit={() => { viewStack.current = []; setView('browse') }}
+            />
+          )}
           {view === 'browse' && (
             <CardList
               cards={visibleCards}
@@ -645,6 +775,9 @@ export default function App() {
               onRate={rateCard}
               onExit={goBack}
               onEdit={(c) => { setEditingCard(c); navigate('editor') }}
+              onOpenDetail={setDetailCard}
+              memoryMode={studyNode !== null}
+              optionForCard={optionForCard}
             />
           )}
           {view === 'quick' && (
@@ -689,6 +822,12 @@ export default function App() {
           onClose={() => setUserOpen(false)}
         />
       )}
+      {syncOpen && vaultPath && (
+        <SyncPanel
+          onClose={() => setSyncOpen(false)}
+          onSynced={() => { void reload(vaultPath); notify('同步后已刷新知识库') }}
+        />
+      )}
       {settingsOpen && (
         <SettingsPanel
           settings={data.settings}
@@ -704,8 +843,11 @@ export default function App() {
           noteType={data.noteTypes.types.find((t) => t.id === detailCard.type)}
           assetUrls={assetUrls}
           logs={logs}
+          memoryMode={view === 'memory'}
           onToggleFavorite={toggleFavorite}
           onToggleReview={toggleReview}
+          onForget={forgetCard}
+          onReschedule={rescheduleCard}
           onEdit={(c) => { setEditingCard(c); setDetailCard(null); navigate('editor') }}
           onClose={() => setDetailCard(null)}
         />

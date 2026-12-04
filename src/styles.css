@@ -345,6 +345,43 @@ img { max-width: 100%; }
   .app.focus-mode .review-card img { max-height: 56vh; }
 }
 
+/* 同步面板 */
+.sync-status { display: flex; align-items: center; gap: 10px; background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px; margin: 14px 0; }
+.sync-dot { width: 10px; height: 10px; border-radius: 50%; background: #9ca3af; flex: 0 0 10px; }
+.sync-dot.on { background: #16a34a; box-shadow: 0 0 0 3px #dcfce7; }
+.sync-status .hint { margin-left: auto; }
+.sync-guide { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-top: 14px; }
+.sync-guide ol { margin: 6px 0; padding-left: 20px; line-height: 1.9; font-size: 13px; }
+.sync-guide code { background: #e5e7eb; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+
+/* 记忆模式 */
+.memory-view { max-width: 900px; margin: 0 auto; }
+.memory-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+.memory-summary-item { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; text-align: center; box-shadow: var(--shadow); }
+.memory-summary-item b { display: block; font-size: 28px; }
+.memory-summary-item span { font-size: 12px; color: var(--muted); }
+.memory-summary-item .blue { color: #2563eb; } .memory-summary-item .red { color: #dc2626; } .memory-summary-item .green { color: #16a34a; }
+.memory-tree { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); }
+.memory-row { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.memory-row:last-child { border-bottom: none; }
+.memory-row.root { background: #f8fafc; font-weight: 600; }
+.memory-row.faded { opacity: .6; }
+.mem-arrow { width: 22px; flex: 0 0 22px; border: none; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.mem-name { flex: 1; min-width: 0; text-align: left; border: none; background: transparent; font-size: 14px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paused-tag { font-size: 10px; color: #b45309; background: #fef3c7; padding: 1px 5px; border-radius: 8px; }
+.mem-stats { display: flex; gap: 5px; flex: 0 0 auto; }
+.deck-badge { display: inline-block; min-width: 34px; text-align: center; padding: 2px 6px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+.deck-badge.blue { color: #1d4ed8; background: #dbeafe; }
+.deck-badge.red { color: #b91c1c; background: #fee2e2; }
+.deck-badge.green { color: #15803d; background: #dcfce7; }
+@media (max-width: 720px) {
+  .memory-summary { gap: 8px; }
+  .memory-summary-item b { font-size: 22px; }
+  .memory-row { flex-wrap: wrap; gap: 5px; padding: 8px 10px; }
+  .mem-name { flex-basis: 100%; order: 2; }
+  .mem-stats { order: 3; }
+}
+
 /* 逐级展开的分区选择器 */
 .pp-level { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .pp-level-label { font-size: 11px; color: var(--muted); width: 100%; margin-bottom: 2px; }

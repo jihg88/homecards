@@ -96,6 +96,21 @@ export function allTags(cards: Card[]): string[] {
   return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))
 }
 
+/** 分区统计：新学（未复习）/到期复习/排队（全部背诵卡） */
+export interface DeckStats { newCount: number; dueCount: number; total: number; paused: boolean }
+export function deckStats(
+  cards: Card[], tree: Tree, nodeId: string, today: string, paused = false,
+): DeckStats {
+  const ids = new Set(descendantsOf(tree, nodeId))
+  const inBranch = cards.filter((c) => c.partition && ids.has(c.partition) && c.inReview)
+  return {
+    newCount: inBranch.filter((c) => c.sched.reps === 0).length,
+    dueCount: inBranch.filter((c) => c.sched.reps > 0 && c.sched.due <= today).length,
+    total: inBranch.length,
+    paused,
+  }
+}
+
 /** 树形排序：按 order，同父级排在一起 */
 export function sortedNodes(tree: Tree): Tree['nodes'] {
   return [...tree.nodes].sort((a, b) => {

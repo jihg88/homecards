@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Card, Rating } from '../core/model'
+import type { Card, DeckOption, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
 import { resolveHtml } from '../storage/vault'
@@ -12,11 +12,14 @@ interface Props {
   onRate: (card: Card, rating: Rating) => void
   onExit: () => void
   onEdit: (card: Card) => void
+  onOpenDetail?: (card: Card) => void
+  memoryMode?: boolean
+  optionForCard?: (card: Card) => DeckOption | undefined
 }
 
 const RATINGS: Rating[] = ['pass', 'uncertain', 'sure', 'mastered']
 
-export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }: Props) {
+export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard }: Props) {
   const [index, setIndex] = useState(0)
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
@@ -64,9 +67,10 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }:
   return (
     <div className="review">
       <div className="review-head">
-        <span className="crumb">常规复习</span>
+        <span className="crumb">{memoryMode ? '记忆模式' : '常规复习'}</span>
         <span className="substat">{Math.min(index + 1, queue.length)} / {queue.length}</span>
         <div className="spacer" />
+        {onOpenDetail && <button className="btn sm" onClick={() => onOpenDetail(card)}>卡片详情</button>}
         <button className="btn sm" onClick={() => onEdit(card)}>编辑</button>
         <button className="btn" onClick={onExit}>结束</button>
       </div>
@@ -98,7 +102,7 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }:
           {RATINGS.map((r) => (
             <button key={r} className={`rate-btn ${r}`} onClick={() => rate(r)}>
               <strong>{RATING_LABELS[r]}</strong>
-              <small>{ratingHint(r, card)}</small>
+              <small>{ratingHint(r, card, optionForCard?.(card))}</small>
             </button>
           ))}
         </div>

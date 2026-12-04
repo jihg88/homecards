@@ -92,6 +92,20 @@ export default function SettingsPanel({ settings, logs, cards, onSaveSettings, o
               </div>
               <div className="settings-row">
                 <div>
+                  <label className="checkbox">默认主页</label>
+                  <div className="desc">启动后进入的页面：预览模式（浏览/制卡全功能）或记忆模式（分区学习）。</div>
+                  <select
+                    value={draft.defaultView ?? 'browse'}
+                    onChange={(e) => setDraft({ ...draft, defaultView: e.target.value as 'browse' | 'memory' })}
+                    style={{ marginTop: 8, padding: 6 }}
+                  >
+                    <option value="browse">📖 预览模式</option>
+                    <option value="memory">🧠 记忆模式</option>
+                  </select>
+                </div>
+              </div>
+              <div className="settings-row">
+                <div>
                   <label className="checkbox">应用字体大小</label>
                   <div className="desc">0 = 跟随设备默认（电脑 14px / 手机 16px）；可填 12–22 自定义显示效果。</div>
                   <input

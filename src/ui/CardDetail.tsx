@@ -11,11 +11,14 @@ interface Props {
   logs?: ReviewLog[]
   onToggleFavorite: (card: Card) => void
   onToggleReview: (card: Card) => void
+  onForget: (card: Card) => void
+  onReschedule: (card: Card, days: number) => void
+  memoryMode?: boolean
   onEdit: (card: Card) => void
   onClose: () => void
 }
 
-export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFavorite, onToggleReview, onEdit, onClose }: Props) {
+export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFavorite, onToggleReview, onForget, onReschedule, memoryMode, onEdit, onClose }: Props) {
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const fields = noteType?.fields ?? ['front', 'back', 'remark']
@@ -63,7 +66,15 @@ export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFa
             </>
           )}
         </div>
-        <div className="modal-foot">
+        <div className="modal-foot" style={{ flexWrap: 'wrap' }}>
+          {memoryMode && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', width: '100%' }}>
+              <button className="btn sm" onClick={() => onForget(card)}>🔄 忘记卡片</button>
+              {[1, 3, 7].map((d) => (
+                <button key={d} className="btn sm" onClick={() => onReschedule(card, d)}>{d} 天后复习</button>
+              ))}
+            </div>
+          )}
           <span className="hint">
             {card.sched.reps === 0
               ? '未学习 · 尚未进入记忆计划'

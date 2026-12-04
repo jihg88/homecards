@@ -3,6 +3,7 @@ import type { Card, NoteTypes, Tree } from '../core/model'
 import ImageCropper from './ImageCropper'
 import Lightbox from './Lightbox'
 import PartitionPicker from './PartitionPicker'
+import DoodlePad from './DoodlePad'
 
 interface Props {
   tree: Tree
@@ -13,11 +14,13 @@ interface Props {
     frontHtml: string; backHtml: string; partition: string | null
     favorite: boolean; inReview: boolean
     images: { dataUrl: string; side: 'front' | 'back' }[]
+    doodleMasks?: Record<string, string>   // 图片占位符 __IMG0__ -> 涂鸦遮罩 dataUrl
   }) => Promise<number>
   onAddChild?: (parentId: string | null) => Promise<void>
   onSwitchEditor: (draft: {
     type: string; frontHtml: string; backHtml: string; partition: string | null
     images: { dataUrl: string; side: 'front' | 'back' }[]
+    doodleMasks?: Record<string, string>
   }) => void
   onCancel: () => void
 }
@@ -34,6 +37,8 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
   const [cropping, setCropping] = useState<{ side: Side; src: string } | null>(null)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [doodleTarget, setDoodleTarget] = useState<string | null>(null)  // __IMG0__ / __IMG1__
+  const [doodleMasks, setDoodleMasks] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const inputs = useRef<Record<Side, HTMLInputElement | null>>({ front: null, back: null })
@@ -58,6 +63,16 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
     setCropping(null)
   }
 
+  const placeholderFor = (side: Side) => (side === 'front' ? '__IMG0__' : '__IMG1__')
+  const noteType = noteTypes.types.find((t) => t.id === type)
+  const isDoodle = Boolean(noteType?.doodle)
+  const isCloze = type === 'cloze' || type === 'recite'
+
+  const insertCloze = (side: Side) => {
+    const setter = side === 'front' ? setFrontText : setBackText
+    setter((prev) => `${prev}${prev ? ' ' : ''}{{挖空}}`)
+  }
+
   const buildDraft = () => {
     const images: { dataUrl: string; side: Side }[] = []
     let frontHtml = frontText.trim() ? `<p>${escapeHtml(frontText.trim())}</p>` : ''
@@ -70,7 +85,7 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
       backHtml += `<p><img src="__IMG${images.length}__" style="max-width:100%"></p>`
       images.push({ dataUrl: backImg, side: 'back' })
     }
-    return { type, frontHtml, backHtml, partition: partition || null, images }
+    return { type, frontHtml, backHtml, partition: partition || null, images, doodleMasks }
   }
 
   const save = async () => {
@@ -81,16 +96,17 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
     setSaving(true)
     setError('')
     try {
-      const { type, frontHtml, backHtml, partition, images } = buildDraft()
+      const { type, frontHtml, backHtml, partition, images, doodleMasks } = buildDraft()
       await onSave({
         type, frontHtml, backHtml, partition,
-        favorite: false, inReview: false, images,
+        favorite: false, inReview: false, images, doodleMasks,
       })
       // 连续制卡：清空正文与图片，保留分区和牌组类型，停留在当前页
       setFrontText('')
       setBackText('')
       setFrontImg(null)
       setBackImg(null)
+      setDoodleMasks({})
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -124,11 +140,19 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
           </div>
         </div>
 
+        {isCloze && (
+          <p className="hint" style={{ marginBottom: 12 }}>
+            {type === 'cloze'
+              ? '文字挖空：输入正文后，在要遮挡的关键词处插入「{{挖空}}」，复习时留白、显示背面后标红。'
+              : '全文背诵：输入古诗词或段落，复习时自动按句随机遮挡（无需手动标记）。'}
+          </p>
+        )}
         {(['front', 'back'] as Side[]).map((side) => (
           <div className="field" key={side}>
             <div className="field-label">
               {side === 'front' ? '正面（题目）' : '背面（答案）'}
               <button className="btn sm" onClick={() => inputs.current[side]?.click()}>📷 拍照 / 上传</button>
+              {isCloze && <button className="btn sm" onClick={() => insertCloze(side)}>｛｛挖空｝｝</button>}
               <input
                 ref={(el) => { inputs.current[side] = el }}
                 type="file"
@@ -147,7 +171,14 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
             {(side === 'front' ? frontImg : backImg) ? (
               <div>
                 <img src={side === 'front' ? frontImg! : backImg!} alt="预览" className="capture-preview" style={{ cursor: 'zoom-in' }} onClick={() => setLightbox(side === 'front' ? frontImg! : backImg!)} />
-                <button className="btn sm" style={{ marginTop: 6 }} onClick={() => inputs.current[side]?.click()}>重新拍照 / 换图</button>
+                <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                  <button className="btn sm" onClick={() => inputs.current[side]?.click()}>重新拍照 / 换图</button>
+                  {isDoodle && (
+                    <button className="btn sm doodle-btn" onClick={() => setDoodleTarget(placeholderFor(side))}>
+                      ✏️ {doodleMasks[placeholderFor(side)] ? '重涂遮挡' : '涂鸦遮挡'}
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="capture-empty">暂无图片，可点上方按钮拍照或上传</div>
@@ -165,6 +196,14 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
 
       {cropping && <ImageCropper src={cropping.src} onCrop={applyCrop} onCancel={() => setCropping(null)} />}
       {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
+      {doodleTarget && (doodleTarget === '__IMG0__' ? frontImg : backImg) && (
+        <DoodlePad
+          src={doodleTarget === '__IMG0__' ? frontImg! : backImg!}
+          initialMask={doodleMasks[doodleTarget]}
+          onSave={(mask) => { setDoodleMasks((m) => ({ ...m, [doodleTarget]: mask })); setDoodleTarget(null) }}
+          onCancel={() => setDoodleTarget(null)}
+        />
+      )}
       {pickerOpen && (
         <PartitionPicker
           tree={tree}

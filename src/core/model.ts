@@ -9,6 +9,43 @@ export interface TreeNode {
   order: number
 }
 
+/** 牌组选项组（类似 Anki 的 Options Group） */
+export interface DeckOption {
+  id: string
+  name: string
+  dailyNew: number          // 每日新学上限
+  learningSteps: number[]   // 新学步骤（分钟），如 [1, 6, 10]
+  graduateInterval: number  // 新学毕业后的天数
+  reviewIntervals: [number, number, number, number] // 复习时 过/不确定/确定/掌握 的天数
+  paused?: boolean          // 该分区计划是否暂停
+}
+
+export const DEFAULT_DECK_OPTIONS: DeckOption[] = [
+  {
+    id: 'opt-word', name: '单词短语（每日25，快节奏）', dailyNew: 25,
+    learningSteps: [1, 6, 10], graduateInterval: 4,
+    reviewIntervals: [1, 3, 5, 7],
+  },
+  {
+    id: 'opt-normal', name: '常规知识（每日10）', dailyNew: 10,
+    learningSteps: [5, 20], graduateInterval: 1,
+    reviewIntervals: [2, 3, 5, 8],
+  },
+  {
+    id: 'opt-deep', name: '理解/繁杂（每日2，长周期）', dailyNew: 2,
+    learningSteps: [10, 60], graduateInterval: 3,
+    reviewIntervals: [3, 5, 10, 21],
+  },
+]
+
+export function defaultDeckOption(): DeckOption {
+  return {
+    id: 'opt-default', name: '默认（每日20）', dailyNew: 20,
+    learningSteps: [1, 10], graduateInterval: 4,
+    reviewIntervals: [1, 3, 5, 7],
+  }
+}
+
 export interface Tree {
   version: number
   nodes: TreeNode[]
@@ -21,6 +58,7 @@ export interface Sched {
   reps: number
   lapses: number
   lastReviewed: string | null
+  learningStep?: number   // 新学阶段当前步骤索引；>=steps.length 表示已毕业
 }
 
 export interface Card {
@@ -67,6 +105,7 @@ export interface Settings {
   confirmClearFilter: boolean  // 用分区跳转清除高级筛选时弹窗确认
   imageMaxEdge: number         // 图片压缩最长边；0 = 不压缩原图
   uiFontSize: number           // 应用字体大小；0 = 跟随默认（桌面14/手机16）
+  defaultView: 'browse' | 'memory'  // 默认主页：预览 / 记忆
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -76,6 +115,7 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmClearFilter: true,
   imageMaxEdge: 720,
   uiFontSize: 0,
+  defaultView: 'browse',
 }
 
 export interface ReviewLog {

@@ -60,9 +60,27 @@ vault/
 
 浏览器预览模式下数据存在浏览器本地存储里，仅用于开发预览；正式录题请用桌面版或 APK。
 
-## 多端同步
+## 两种模式
 
-当前版本先把数据结构按「文件即数据」设计好了，同步层尚未接入。推荐后续用 **Syncthing** 直接同步整个 vault 文件夹：各设备的卡片 JSON、图片、追加式日志都是独立文件，天然支持合并。
+- **📖 预览模式**：原主界面，浏览/制卡/筛选全功能。
+- **🧠 记忆模式**：只显示你订阅/加入背诵的分区与今日任务（蓝=新学、红=复习、绿=排队），分区展开状态会记住。点 ⚙ 可订阅分区、更换选项组（单词/常规/理解三套预设，含每日新学与新学/复习间隔）、暂停计划。点分区直接进学习。
+- 顶栏「📖/🧠」按钮切换；设置里可改默认主页。
+
+## 多端同步（本地点对点）
+
+采用 **Syncthing** 点对点同步：数据只在你的设备间直传，**不经任何云端、无容量/限流限制**（10GB 级别也能同步，首次慢些）。版本冲突由 Syncthing 按修改时间+版本向量判断，冲突文件保留副本不丢失。
+
+**懒人配置（家长做一次，孩子以后只点同步）：**
+1. 电脑双击 `5-配置Syncthing.bat`：自动下载 Syncthing、生成配置、把 `vault` 设为共享文件夹，并打印**电脑设备 ID** 和 **API Key**。
+2. 手机安装 **Syncthing-Fork** APK，与电脑**互相扫码添加设备**；电脑端把 vault 文件夹共享给手机，手机接受并选同一目录。
+3. 两端 Syncthing 保持后台运行（建议仅 Wi-Fi / 仅充电同步）。以后 Syncthing 自动同步；也可在 App 顶栏点「🔄 同步」手动触发并看进度（需在同步设置里填 API Key / 地址 / 文件夹标签）。
+
+**未来接家庭 NAS**：把 NAS 作为第三个设备加入 Syncthing 即可，App 侧设置不用改。
+
+**关于云存储的调研结论**（供以后参考）：
+- 腾讯云 COS：个人新用户有 50GB 标准存储免费包（6个月），但**外网下行流量约 0.5 元/GB**、请求另计费，且 COS 只存文件不做双向合并，自己做同步逻辑成本高。
+- 坚果云：免费版每月约 1GB 上传 / 3GB 下载，图片多的知识库可能不够。
+- 结论：当前选本地点对点最省事省钱；等有 NAS 或明确需要异地同步时再评估云方案。
 
 ## 打包与发布
 
@@ -91,7 +109,8 @@ npm run apk:build
 1. 改 `package.json` 里的 `version`
 2. `git add . && git commit -m "release: v0.x.x"`
 3. `git tag v0.x.x && git push && git push --tag`
-4. GitHub Actions 自动构建 Windows 安装包并上传到该 Tag 的 Release
+4. GitHub Actions 自动构建 **Windows 安装包 + Android APK** 并上传到该 Tag 的 Release
+5. 如需同步到 Gitee 镜像，见下方「Gitee 镜像」
 
 ## Git 说明
 
@@ -111,6 +130,21 @@ git push -u origin main
 git config --global user.name "你的名字"
 git config --global user.email "你的邮箱"
 ```
+
+### Gitee 镜像（国内下载加速）
+
+GitHub Release 在国内可能较慢，可把仓库镜像到 Gitee：
+
+```bash
+# 首次：在 Gitee 网页建一个同名公开仓库后
+git remote add mirror https://gitee.com/<你的用户名>/<仓库名>.git
+git push mirror main --force
+
+# 以后每次发布后同步镜像
+bash mirror-push.sh
+```
+
+`mirror-push.sh` 会把当前 main 分支和所有 tag 推到 Gitee。Release 附件（exe/apk）需手动从 GitHub 下载后传到 Gitee 发行版。
 
 ## 开发命令
 

@@ -4,10 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 
 type ConfirmFn = (message: string, title?: string) => Promise<boolean>
 type PromptFn = (message: string, defaultValue?: string) => Promise<string | null>
+export interface ActionChoice { label: string; value: string }
+type ActionFn = (title: string, choices: ActionChoice[]) => Promise<string>
 
 interface DialogApi {
   confirm: ConfirmFn
   prompt: PromptFn
+  action: ActionFn
 }
 
 const DialogContext = createContext<DialogApi | null>(null)
@@ -20,10 +23,12 @@ export function useDialog(): DialogApi {
 
 interface ConfirmReq { message: string; title: string; resolve: (v: boolean) => void }
 interface PromptReq { message: string; resolve: (v: string | null) => void }
+interface ActionReq { title: string; choices: ActionChoice[]; resolve: (v: string) => void }
 
 export function DialogProvider({ children }: { children: ReactNode }) {
   const [confirmReq, setConfirmReq] = useState<ConfirmReq | null>(null)
   const [promptReq, setPromptReq] = useState<PromptReq | null>(null)
+  const [actionReq, setActionReq] = useState<ActionReq | null>(null)
   const [input, setInput] = useState('')
 
   const confirm = useCallback<ConfirmFn>((message, title = '请确认') => new Promise<boolean>((resolve) => {
@@ -47,6 +52,16 @@ export function DialogProvider({ children }: { children: ReactNode }) {
     setPromptReq(null)
   }
 
+  const action = useCallback<ActionFn>((title, choices) => new Promise<string>((resolve) => {
+    setActionReq({ title, choices, resolve })
+  }), [])
+
+  const answerAction = (v: string) => {
+    if (!actionReq) return
+    actionReq.resolve(v)
+    setActionReq(null)
+  }
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (confirmReq) {
@@ -55,14 +70,16 @@ export function DialogProvider({ children }: { children: ReactNode }) {
       } else if (promptReq) {
         if (e.key === 'Escape') answerPrompt(null)
         else if (e.key === 'Enter') answerPrompt(input.trim() || null)
+      } else if (actionReq) {
+        if (e.key === 'Escape') answerAction('')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [confirmReq, promptReq, input])
+  }, [confirmReq, promptReq, actionReq, input])
 
   return (
-    <DialogContext.Provider value={{ confirm, prompt }}>
+    <DialogContext.Provider value={{ confirm, prompt, action }}>
       {children}
 
       {confirmReq && (
@@ -95,6 +112,21 @@ export function DialogProvider({ children }: { children: ReactNode }) {
               <div className="spacer" />
               <button className="btn" onClick={() => answerPrompt(null)}>取消</button>
               <button className="btn primary" onClick={() => answerPrompt(input.trim() || null)}>确定</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {actionReq && (
+        <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) answerAction('') }}>
+          <div className="modal" style={{ width: 420 }}>
+            <div className="modal-head">{actionReq.title}</div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {actionReq.choices.map((c) => (
+                <button key={c.value} className="btn" style={{ minHeight: 42, textAlign: 'left' }} onClick={() => answerAction(c.value)}>
+                  {c.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
