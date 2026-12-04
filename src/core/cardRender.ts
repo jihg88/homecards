@@ -15,12 +15,12 @@ function applyTextCloze(html: string, card: Card, revealed: boolean): string {
   const hasMark = /\{\{/.test(html)
   if (!isRecite && !hasMark) return html
 
-  // 显式 {{}} 标记
+  // 显式 {{}} 标记：未揭示=下划线留白；揭示=答案文字带下划线（填空题样式）
   if (hasMark) {
     return html.replace(CLOZE_RE, (_m, w: string) =>
       revealed
-        ? `<span class="cloze-reveal">${w}</span>`
-        : '<span class="cloze-mask">________</span>',
+        ? `<span class="cloze-answer">${w}</span>`
+        : `<span class="cloze-blank" style="min-width:${Math.max(2, [...w].length)}em"></span>`,
     )
   }
 
@@ -37,8 +37,8 @@ function applyTextCloze(html: string, card: Card, revealed: boolean): string {
       if (!seg.trim()) return seg
       const n = Math.max(2, Math.min(24, [...seg.trim()].length))
       return revealed
-        ? `<span class="cloze-reveal">${seg}</span>`
-        : `<span class="cloze-mask">${'＿'.repeat(n)}</span>`
+        ? `<span class="cloze-answer">${seg}</span>`
+        : `<span class="cloze-blank" style="min-width:${n}em"></span>`
     })
   }).join('')
 }
@@ -78,9 +78,9 @@ export function renderFace(
       out = out.replace(new RegExp(escaped, 'g'), '<span class="cloze-mask">________</span>')
     }
   }
-  // {{}} 挖空 / 全文背诵只在复习正面生效
-  if (!revealed && side === 'front') out = applyTextCloze(out, card, revealed)
-  if (revealed && side === 'back' && /\{\{/.test(out)) out = out.replace(CLOZE_RE, (_m, w: string) => `<span class="cloze-reveal">${w}</span>`)
+  // {{}} 挖空 / 全文背诵：正面按揭示状态渲染（未揭示留白、揭示显答案）
+  if (side === 'front') out = applyTextCloze(out, card, revealed)
+  if (revealed && side === 'back' && /\{\{/.test(out)) out = out.replace(CLOZE_RE, (_m, w: string) => `<span class="cloze-answer">${w}</span>`)
   out = applyDoodle(out, card, side, revealed, assetUrls)
   return resolveHtml(out, assetUrls)
 }

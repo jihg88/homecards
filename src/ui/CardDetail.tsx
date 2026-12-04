@@ -40,8 +40,8 @@ export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFa
           <button className={`icon-btn ${card.favorite ? 'star' : ''}`} title="收藏" onClick={() => onToggleFavorite(card)}>
             {card.favorite ? '★ 已收藏' : '☆ 收藏'}
           </button>
-          <button className={`icon-btn ${card.inReview ? '' : ''}`} title="背诵牌组" onClick={() => onToggleReview(card)}>
-            {card.inReview ? '📚 在背诵' : '📕 加入背诵'}
+          <button className="icon-btn" title="卡片记忆状态：正常记忆=进入记忆队列；无需记忆=从队列剔除" onClick={() => onToggleReview(card)}>
+            {card.inReview ? '📚 正常记忆' : '🚫 无需记忆'}
           </button>
           <button className="icon-btn" title="关闭" onClick={onClose}>✕</button>
         </div>
@@ -78,7 +78,7 @@ export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFa
           <span className="hint">
             {card.sched.reps === 0
               ? '未学习 · 尚未进入记忆计划'
-              : `复习 ${card.sched.reps} 次 · 遗忘 ${card.sched.lapses} 次 · 间隔 ${card.sched.interval} 天${lastLog ? ` · 上次 ${lastLog.at.slice(0, 10)}` : ''}${card.inReview ? '' : ' · 已移出背诵（记录保留）'}`}
+              : `复习 ${card.sched.reps} 次 · 遗忘 ${card.sched.lapses} 次 · 间隔 ${card.sched.interval} 天${lastLog ? ` · 上次 ${lastLog.at.slice(0, 10)}` : ''}${card.inReview ? '' : ' · 无需记忆（记录保留）'}`}
           </span>
           <div className="spacer" />
           <button className="btn" onClick={() => setShowBack(!showBack)}>{showBack ? '收起背面' : '显示背面'}</button>

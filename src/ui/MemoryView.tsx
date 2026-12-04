@@ -32,11 +32,16 @@ export default function MemoryView({
 
   const statOf = (id: string) => deckStats(cards, tree, id, today, Boolean(deckState.options[id]?.paused))
   const allStat = useMemo(() => {
-    const inReview = cards.filter((c) => c.inReview)
+    const pool = cards.filter((c) => c.inReview)
+    const isNew = (c: Card) => c.sched.reps === 0
+    const isLearning = (c: Card) => c.sched.reps > 0 && (c.sched.interval === 0 || (c.sched.lastReviewed === today && c.sched.interval < 1))
+    const isReview = (c: Card) => c.sched.reps > 0 && c.sched.interval > 0 && c.sched.due <= today
     return {
-      newCount: inReview.filter((c) => c.sched.reps === 0).length,
-      dueCount: inReview.filter((c) => c.sched.reps > 0 && c.sched.due <= today).length,
-      total: inReview.length,
+      newCount: pool.filter(isNew).length,
+      learningCount: pool.filter(isLearning).length,
+      reviewCount: pool.filter(isReview).length,
+      total: pool.length,
+      paused: false,
     }
   }, [cards, today])
 
@@ -127,16 +132,11 @@ export default function MemoryView({
         <button className="btn" onClick={onExit}>退出记忆模式</button>
       </div>
 
-      <div className="memory-summary">
-        <div className="memory-summary-item">
-          <b className="blue">{allStat.newCount}</b><span>今日新学</span>
-        </div>
-        <div className="memory-summary-item">
-          <b className="red">{allStat.dueCount}</b><span>今日复习</span>
-        </div>
-        <div className="memory-summary-item">
-          <b className="green">{allStat.total}</b><span>排队总数</span>
-        </div>
+      <div className="memory-legend">
+        <span><i className="lg blue" />新卡 {allStat.newCount}</span>
+        <span><i className="lg red" />学习中 {allStat.learningCount}</span>
+        <span><i className="lg green" />复习 {allStat.reviewCount}</span>
+        <span className="hint">新卡=还没学过（受每日上限）；学习中=今天学过、还在当天短周期；复习=以前学过、今天到期</span>
       </div>
 
       <div className="memory-tree">
@@ -147,9 +147,9 @@ export default function MemoryView({
           <span className="mem-arrow" />
           <span className="mem-name">📚 全部卡片</span>
           <span className="mem-stats">
-            {badge('新学', allStat.newCount, 'blue')}
-            {badge('复习', allStat.dueCount, 'red')}
-            {badge('排队', allStat.total, 'green')}
+            {badge('新卡', allStat.newCount, 'blue')}
+            {badge('学习中', allStat.learningCount, 'red')}
+            {badge('复习', allStat.reviewCount, 'green')}
           </span>
           <button className="btn sm" onClick={(e) => { e.stopPropagation(); onStudy(null) }}>学习</button>
         </button>
@@ -166,9 +166,9 @@ export default function MemoryView({
                 {subscribed ? '🔔' : '📂'} {node.name} {stat.paused && <span className="paused-tag">暂停</span>}
               </button>
               <span className="mem-stats">
-                {badge('新学', stat.newCount, 'blue')}
-                {badge('复习', stat.dueCount, 'red')}
-                {badge('排队', stat.total, 'green')}
+                {badge('新卡', stat.newCount, 'blue')}
+                {badge('学习中', stat.learningCount, 'red')}
+                {badge('复习', stat.reviewCount, 'green')}
               </span>
               <button className="btn sm" onClick={() => stat.total > 0 && onStudy(node.id)}>学习</button>
               <button className="icon-btn" title="订阅/选项组/暂停" onClick={() => openDetail(node)}>⚙</button>
@@ -177,14 +177,11 @@ export default function MemoryView({
         })}
         {rows.length === 0 && (
           <div className="empty" style={{ marginTop: 16 }}>
-            当前用户还没有订阅任何牌组，也没有卡片加入背诵。<br />
-            到浏览页对分区点「订阅」或给卡片点「加入背诵」后，这里就会显示。
+            当前用户还没有订阅任何分区。<br />
+            到预览模式左侧栏，对分区点 🔔 订阅后，该分区全部卡片（含以后新增）会自动进入记忆模式。
           </div>
         )}
       </div>
-      <p className="hint" style={{ marginTop: 16 }}>
-        蓝=今日新学 · 红=今日复习 · 绿=排队总数。点 ⚙ 可订阅分区、更换选项组或暂停计划。分区展开状态会记住。
-      </p>
     </div>
   )
 }

@@ -24,8 +24,8 @@ export const DEFAULT_NOTE_TYPES: NoteTypes = {
     { id: 'qa', name: '问答', fields: ['front', 'back'] },
     { id: 'blank', name: '空白自由', fields: ['front'] },
     { id: 'doodle', name: '涂鸦挖空', fields: ['front', 'back', 'remark'], doodle: true },
-    { id: 'cloze', name: '文字挖空', fields: ['front', 'back', 'remark'] },
-    { id: 'recite', name: '全文背诵', fields: ['front', 'back', 'remark'] },
+    { id: 'cloze', name: '文字挖空', fields: ['front', 'remark'] },
+    { id: 'recite', name: '全文背诵', fields: ['front', 'remark'] },
   ],
 }
 

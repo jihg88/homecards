@@ -54,6 +54,9 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
     )
   }
 
+  // 挖空/全文背诵是"自我包含"的卡：只需正面，显示背面仅揭示答案
+  const selfContained = card.type === 'cloze' || card.type === 'recite'
+
   const faceHtml = (side: 'front' | 'back') => ({
     __html: renderFace((card[side] as string) || '', card, side, showBack, assetUrls),
   })
@@ -85,12 +88,16 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
         }}
       >
         <div className="face" dangerouslySetInnerHTML={faceHtml('front')} />
-        {showBack && (
+        {/* 挖空/全文背诵只有正面：显示背面 = 原地揭示答案，不再另起一块 */}
+        {showBack && !selfContained && (
           <>
             <div className="face-divider" style={{ width: '100%' }} />
             <div className="face" dangerouslySetInnerHTML={faceHtml('back')} />
             {card.remark && <div className="remark" style={{ marginTop: 16, textAlign: 'left' }} dangerouslySetInnerHTML={{ __html: resolveHtml(card.remark, assetUrls) }} />}
           </>
+        )}
+        {showBack && selfContained && card.remark && (
+          <div className="remark" style={{ marginTop: 16, textAlign: 'left' }} dangerouslySetInnerHTML={{ __html: resolveHtml(card.remark, assetUrls) }} />
         )}
       </div>
       {!showBack ? (

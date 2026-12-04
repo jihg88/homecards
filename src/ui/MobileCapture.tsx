@@ -66,11 +66,28 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
   const placeholderFor = (side: Side) => (side === 'front' ? '__IMG0__' : '__IMG1__')
   const noteType = noteTypes.types.find((t) => t.id === type)
   const isDoodle = Boolean(noteType?.doodle)
-  const isCloze = type === 'cloze' || type === 'recite'
+  // 按牌组类型决定显示哪些字段：仅正面/挖空/背诵只显示正面
+  const fieldsOf = noteType?.fields ?? ['front', 'back', 'remark']
+  const visibleFields: Side[] = (['front', 'back'] as Side[]).filter((f) => fieldsOf.includes(f))
+  const fieldLabel = (side: Side) => (side === 'front' ? '正面（题目）' : '背面（答案）')
+  const areaRef = useRef<Record<Side, HTMLTextAreaElement | null>>({ front: null, back: null })
 
-  const insertCloze = (side: Side) => {
+  /** 用选中的文字包裹 {{ }}；没选中就插入一个占位 */
+  const wrapCloze = (side: Side) => {
+    const el = areaRef.current[side]
+    const text = side === 'front' ? frontText : backText
     const setter = side === 'front' ? setFrontText : setBackText
-    setter((prev) => `${prev}${prev ? ' ' : ''}{{挖空}}`)
+    if (!el) { setter(`${text}{{关键词}}`); return }
+    const start = el.selectionStart ?? text.length
+    const end = el.selectionEnd ?? text.length
+    const selected = text.slice(start, end) || '关键词'
+    const next = `${text.slice(0, start)}{{${selected}}}${text.slice(end)}`
+    setter(next)
+    requestAnimationFrame(() => {
+      el.focus()
+      const caret = start + selected.length + 4
+      el.setSelectionRange(caret, caret)
+    })
   }
 
   const buildDraft = () => {
@@ -128,7 +145,12 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
         <div className="capture-row">
           <div>
             <label className="field-label">牌组类型</label>
-            <select value={type} onChange={(e) => setType(e.target.value)} style={{ padding: 9, width: '100%' }}>
+            <select value={type} onChange={(e) => {
+              const next = e.target.value
+              setType(next)
+              const nt = noteTypes.types.find((t) => t.id === next)
+              if (nt && !nt.fields.includes('back')) { setBackText(''); setBackImg(null) }
+            }} style={{ padding: 9, width: '100%' }}>
               {noteTypes.types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </div>
@@ -140,19 +162,20 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
           </div>
         </div>
 
-        {isCloze && (
+        {type === 'cloze' && (
           <p className="hint" style={{ marginBottom: 12 }}>
-            {type === 'cloze'
-              ? '文字挖空：输入正文后，在要遮挡的关键词处插入「{{挖空}}」，复习时留白、显示背面后标红。'
-              : '全文背诵：输入古诗词或段落，复习时自动按句随机遮挡（无需手动标记）。'}
+            文字挖空：输入正文后，<b>用鼠标/手指选中要遮挡的文字</b>，点「挖空选中」按钮自动加上标记（如 {'{{《静夜思》}}'}）。复习时留白、显示背面后以填空题下划线样式显示答案。
           </p>
         )}
-        {(['front', 'back'] as Side[]).map((side) => (
+        {type === 'recite' && (
+          <p className="hint" style={{ marginBottom: 12 }}>全文背诵：输入古诗词或段落，复习时自动按句随机遮挡（无需手动标记）。</p>
+        )}
+        {visibleFields.map((side) => (
           <div className="field" key={side}>
             <div className="field-label">
-              {side === 'front' ? '正面（题目）' : '背面（答案）'}
+              {fieldLabel(side)}
               <button className="btn sm" onClick={() => inputs.current[side]?.click()}>📷 拍照 / 上传</button>
-              {isCloze && <button className="btn sm" onClick={() => insertCloze(side)}>｛｛挖空｝｝</button>}
+              {type === 'cloze' && side === 'front' && <button className="btn sm" onClick={() => wrapCloze(side)}>挖空选中</button>}
               <input
                 ref={(el) => { inputs.current[side] = el }}
                 type="file"
@@ -163,6 +186,7 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
               />
             </div>
             <textarea
+              ref={(el) => { areaRef.current[side] = el }}
               value={side === 'front' ? frontText : backText}
               onChange={(e) => side === 'front' ? setFrontText(e.target.value) : setBackText(e.target.value)}
               placeholder={side === 'front' ? '题目文字（可选）' : '答案文字（可选）'}

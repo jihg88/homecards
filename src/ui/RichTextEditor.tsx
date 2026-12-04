@@ -26,9 +26,18 @@ export default function RichTextEditor({ value, onChange, placeholder, onInsertI
     emit()
   }
 
+  /** 用 {{ }} 包裹当前选中文字；未选中则插入占位并选中，方便直接改 */
   const insertCloze = () => {
-    ref.current?.focus()
-    document.execCommand('insertText', false, '{{挖空}}')
+    const el = ref.current
+    if (!el) return
+    el.focus()
+    const sel = window.getSelection()
+    const selected = sel && sel.rangeCount ? sel.toString() : ''
+    if (selected) {
+      document.execCommand('insertText', false, `{{${selected}}}`)
+    } else {
+      document.execCommand('insertText', false, '{{关键词}}')
+    }
     emit()
   }
 

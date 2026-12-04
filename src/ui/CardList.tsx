@@ -74,12 +74,14 @@ export default function CardList({
       </div>
 
       {batch && selected.length > 0 && (
-        <div className="content-head">
-          <span className="substat">已选 {selected.length} 张</span>
+        <div className="content-head" style={{ flexWrap: 'wrap' }}>
+          <span className="substat">已选 {selected.length} / {cards.length} 张</span>
+          <button className="btn sm" onClick={() => setChecked(new Set(cards.map((c) => c.id)))}>全选</button>
+          <button className="btn sm" onClick={() => setChecked(new Set())}>清空选择</button>
           <button className="btn sm" onClick={() => onBatchFavorite(selected, true)}>批量收藏</button>
           <button className="btn sm" onClick={() => onBatchFavorite(selected, false)}>取消收藏</button>
-          <button className="btn sm" onClick={() => onBatchReview(selected, true)}>加入背诵</button>
-          <button className="btn sm" onClick={() => onBatchReview(selected, false)}>移出背诵</button>
+          <button className="btn sm" onClick={() => onBatchReview(selected, true)}>正常记忆</button>
+          <button className="btn sm" onClick={() => onBatchReview(selected, false)}>无需记忆</button>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <input
               value={tagInput}
@@ -113,9 +115,9 @@ export default function CardList({
                 >{card.favorite ? '★' : '☆'}</button>
                 <button
                   className={`fav review ${card.inReview ? 'on' : ''}`}
-                  title={card.inReview ? '移出背诵牌组' : '加入背诵牌组'}
+                  title={card.inReview ? '正常记忆（点击标记为无需记忆）' : '无需记忆（点击恢复正常记忆）'}
                   onClick={(e) => { e.stopPropagation(); onToggleReview(card) }}
-                >{card.inReview ? '📚' : '📕'}</button>
+                >{card.inReview ? '📚' : '🚫'}</button>
                 {thumb && <img className="card-thumb" src={thumb} alt="" />}
                 <div className="card-main">
                   <div className="card-preview">{stripHtml(card.front) || '（空白卡片）'}</div>

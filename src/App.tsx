@@ -132,11 +132,10 @@ export default function App() {
       loadReviewLogs(storage, root, uidToUse),
       loadDeckState(storage, root, uidToUse),
     ])
-    // 订阅 + 卡片 override 覆盖 inReview（仅内存层，卡片文件的基准状态保留）
-    const base = new Set(d.cards.filter((c) => c.inReview).map((c) => c.id))
+    // 订阅 + 卡片 override 计算 inReview（内存层派生，避免与订阅语义冲突）
     const parts: Record<string, string | null> = {}
     for (const c of d.cards) parts[c.id] = c.partition
-    const resolved = resolveReviewIds(base, parts, ds, (id) => descendantsOf(d.tree, id))
+    const resolved = resolveReviewIds(parts, ds, (id) => descendantsOf(d.tree, id))
     const cards = d.cards.map((c) => ({ ...c, inReview: resolved.has(c.id) }))
     setData({ ...d, cards })
     setDeckState(ds)
@@ -364,12 +363,34 @@ export default function App() {
     await reload(vaultPath)
   }
 
-  const toggleReview = async (card: Card) => {
+  /** 卡片「无需记忆 / 正常记忆」：只能剔除或恢复，不能凭空加入（加入靠订阅分区） */
+  const toggleMemory = async (card: Card) => {
     if (!vaultPath) return
-    const next = !card.inReview
-    await setCardOverride(storage, vaultPath, userId, card.id, next ? 'in' : 'out')
-    await reload(vaultPath)
-    setDetailCard((prev) => (prev?.id === card.id ? { ...prev, inReview: next } : prev))
+    if (card.inReview) {
+      await setCardOverride(storage, vaultPath, userId, card.id, 'out')
+      await reload(vaultPath)
+      setDetailCard((prev) => (prev?.id === card.id ? { ...prev, inReview: false } : prev))
+      notify('已标记「无需记忆」，不再进入记忆队列')
+    } else {
+      // 恢复：清除 out 标记即可（前提是该分区已订阅，否则仍不在队列中）
+      await setCardOverride(storage, vaultPath, userId, card.id, null)
+      await reload(vaultPath)
+      setDetailCard((prev) => (prev?.id === card.id ? { ...prev, inReview: true } : prev))
+      const subscribed = card.partition && deckSubscribed(card.partition)
+      notify(subscribed ? '已恢复「正常记忆」' : '已恢复，但该分区尚未订阅，请先在左侧订阅分区')
+    }
+  }
+
+  const deckSubscribed = (nodeId: string): boolean => {
+    if (!data) return false
+    let cur: string | null = nodeId
+    const guard = new Set<string>()
+    while (cur && !guard.has(cur)) {
+      guard.add(cur)
+      if (deckState.subscribed.includes(cur)) return true
+      cur = data.tree.nodes.find((n) => n.id === cur)?.parent ?? null
+    }
+    return false
   }
 
   /** 忘记卡片：恢复到未学习状态（保留在背诵牌组，重新安排新学） */
@@ -402,11 +423,14 @@ export default function App() {
     notify(`已批量${favorite ? '收藏' : '取消收藏'} ${cards.length} 张`)
   }
 
+  /** 批量记忆状态：inReview=true 恢复正常记忆（清除 out），false 标记无需记忆 */
   const batchReview = async (cards: Card[], inReview: boolean) => {
     if (!vaultPath) return
-    for (const c of cards) await saveCard(storage, vaultPath, { ...c, inReview }, deviceId, userId)
+    for (const c of cards) {
+      await setCardOverride(storage, vaultPath, userId, c.id, inReview ? null : 'out')
+    }
     await reload(vaultPath)
-    notify(`已批量${inReview ? '加入' : '移出'}背诵 ${cards.length} 张`)
+    notify(`已批量标记${inReview ? '「正常记忆」' : '「无需记忆」'} ${cards.length} 张`)
   }
 
   const batchTag = async (cards: Card[], tag: string, add: boolean) => {
@@ -687,7 +711,6 @@ export default function App() {
           <>
             <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
             <button className="btn primary" onClick={() => navigate('mobile')}>＋ 制卡</button>
-            <button className="btn primary" onClick={startReview}>▶ 常规复习</button>
           </>
         )}
         <button className="btn sm" onClick={() => setSyncOpen(true)} title="本地点对点同步">🔄 同步</button>
@@ -711,6 +734,8 @@ export default function App() {
           onRename={renameNode}
           onReparent={reparentNode}
           onDelete={deleteNode}
+          subscribedIds={deckState.subscribed}
+          onToggleSubscribe={doToggleSubscribe}
         />}
 
         <main className="content">
@@ -737,7 +762,7 @@ export default function App() {
               onClearScope={() => { setFilterScope(null); setFilterCardIds(null); setFilterTags(null); setFilterFavoriteOnly(false); setFilterReviewOnly(false) }}
               onOpen={setDetailCard}
               onToggleFavorite={toggleFavorite}
-              onToggleReview={toggleReview}
+              onToggleReview={toggleMemory}
               onEdit={(c) => { setEditingCard(c); setDetailCard(null); navigate('editor') }}
               onDelete={async (c) => {
                 try {
@@ -845,7 +870,7 @@ export default function App() {
           logs={logs}
           memoryMode={view === 'memory'}
           onToggleFavorite={toggleFavorite}
-          onToggleReview={toggleReview}
+          onToggleReview={toggleMemory}
           onForget={forgetCard}
           onReschedule={rescheduleCard}
           onEdit={(c) => { setEditingCard(c); setDetailCard(null); navigate('editor') }}

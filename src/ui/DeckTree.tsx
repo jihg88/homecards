@@ -17,6 +17,8 @@ interface Props {
   onRename: (node: TreeNode, name: string) => void
   onReparent: (node: TreeNode, parentId: string | null) => void
   onDelete: (node: TreeNode) => void
+  subscribedIds?: string[]
+  onToggleSubscribe?: (nodeId: string, on: boolean) => void
 }
 
 interface Row { node: TreeNode; depth: number }
@@ -29,12 +31,14 @@ function buildRows(tree: Tree, parentId: string | null, depth: number): Row[] {
 export default function DeckTree({
   tree, cards, selectedId, filterActive, mobileOpen, onCloseMobile,
   onSelect, onForceSelect, onAddChild, onRename, onReparent, onDelete,
+  subscribedIds = [], onToggleSubscribe,
 }: Props) {
   const dialog = useDialog()
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(tree.nodes.map((n) => n.id)))
   const [reparenting, setReparenting] = useState<TreeNode | null>(null)
   const [newParent, setNewParent] = useState<string>('')
   const [search, setSearch] = useState('')
+  const [menuNode, setMenuNode] = useState<TreeNode | null>(null)
   const today = todayStr()
 
   const q = search.trim().toLowerCase()
@@ -148,15 +152,44 @@ export default function DeckTree({
                 {filterActive && (
                   <button className="btn sm jump-btn" title="强制跳转到该分区并清除筛选" onClick={() => onForceSelect(node.id)}>↪ 跳转</button>
                 )}
-                <button className="icon-btn" title="新建子分区" onClick={() => onAddChild(node.id)}>＋</button>
-                <button className="icon-btn" title="重命名" onClick={() => rename(node)}>✎</button>
-                <button className="icon-btn" title="改归属（搬家）" onClick={() => openReparent(node)}>⇄</button>
-                <button className="icon-btn" title="删除分区" onClick={() => remove(node)}>🗑</button>
+                {onToggleSubscribe && (
+                  <button
+                    className={`sub-btn ${subscribedIds.includes(node.id) ? 'on' : ''}`}
+                    title={subscribedIds.includes(node.id) ? '已订阅（含子分区），点击取消订阅' : '订阅此分区（含子分区），加入记忆模式'}
+                    onClick={() => onToggleSubscribe(node.id, !subscribedIds.includes(node.id))}
+                  >
+                    {subscribedIds.includes(node.id) ? '🔔' : '🔕'}
+                  </button>
+                )}
+                <button className="icon-btn" title="分区操作" onClick={() => setMenuNode(node)}>⚙</button>
               </span>
             </div>
           )
         })}
       </div>
+
+      {menuNode && (
+        <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setMenuNode(null) }}>
+          <div className="modal" style={{ width: 360 }}>
+            <div className="modal-head">分区「{menuNode.name}」操作</div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenuNode(null); rename(menuNode) }}>✎ 重命名</button>
+              <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenuNode(null); onAddChild(menuNode.id) }}>＋ 新建子分区</button>
+              <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { openReparent(menuNode); setMenuNode(null) }}>⇄ 移动到其他分区</button>
+              {onToggleSubscribe && (
+                <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { onToggleSubscribe(menuNode.id, !subscribedIds.includes(menuNode.id)); setMenuNode(null) }}>
+                  {subscribedIds.includes(menuNode.id) ? '🔕 取消订阅' : '🔔 订阅此分区'}
+                </button>
+              )}
+              <button className="btn danger" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenuNode(null); remove(menuNode) }}>🗑 删除分区</button>
+            </div>
+            <div className="modal-foot">
+              <div className="spacer" />
+              <button className="btn" onClick={() => setMenuNode(null)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {reparenting && (
         <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setReparenting(null) }}>

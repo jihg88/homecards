@@ -96,16 +96,26 @@ export function allTags(cards: Card[]): string[] {
   return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))
 }
 
-/** 分区统计：新学（未复习）/到期复习/排队（全部背诵卡） */
-export interface DeckStats { newCount: number; dueCount: number; total: number; paused: boolean }
+/**
+ * 分区统计（记忆模式口径）：
+ * newCount   新卡：从未学习（reps=0），受每日新卡上限控制
+ * learningCount 学习中：今日已出现、仍在当天短期回顾周期内（含遗忘后重新学习的卡）
+ * reviewCount 复习：过去学过、今日到期
+ * total      队列总数（全部正常记忆的卡）
+ */
+export interface DeckStats { newCount: number; learningCount: number; reviewCount: number; total: number; paused: boolean }
 export function deckStats(
   cards: Card[], tree: Tree, nodeId: string, today: string, paused = false,
 ): DeckStats {
   const ids = new Set(descendantsOf(tree, nodeId))
   const inBranch = cards.filter((c) => c.partition && ids.has(c.partition) && c.inReview)
+  const isNew = (c: Card) => c.sched.reps === 0
+  const isLearning = (c: Card) => c.sched.reps > 0 && (c.sched.interval === 0 || (c.sched.lastReviewed === today && c.sched.interval < 1))
+  const isReview = (c: Card) => c.sched.reps > 0 && c.sched.interval > 0 && c.sched.due <= today
   return {
-    newCount: inBranch.filter((c) => c.sched.reps === 0).length,
-    dueCount: inBranch.filter((c) => c.sched.reps > 0 && c.sched.due <= today).length,
+    newCount: inBranch.filter(isNew).length,
+    learningCount: inBranch.filter(isLearning).length,
+    reviewCount: inBranch.filter(isReview).length,
     total: inBranch.length,
     paused,
   }

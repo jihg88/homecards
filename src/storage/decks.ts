@@ -59,22 +59,22 @@ export async function setCardOverride(storage: VaultStorage, root: string, userI
   await write(storage, root, userId, d)
 }
 
-/** 计算某用户实际要背诵的卡片：订阅分区（含子孙）全量 + 卡片原有 inReview 作为基础；卡片级 override 优先 */
+/**
+ * 计算某用户实际进入记忆队列的卡片：
+ * 订阅分区（含子孙）下的全部卡片默认「正常记忆」；卡片可被单独标记「无需记忆」（override='out'）剔除。
+ * 未订阅的分区，卡片即使旧数据里 inReview=true 也不进入——统一以订阅为准。
+ */
 export function resolveReviewIds(
-  baseReviewIds: Set<string>, cardPartitions: Record<string, string | null>,
+  cardPartitions: Record<string, string | null>,
   state: DeckStateFile, descendants: (nodeId: string) => string[],
 ): Set<string> {
   const subscribedIds = new Set<string>()
   for (const node of state.subscribed) for (const d of descendants(node)) subscribedIds.add(d)
   const result = new Set<string>()
-  for (const id of baseReviewIds) result.add(id)
-  for (const id of Object.keys(cardPartitions)) {
-    const p = cardPartitions[id]
-    if (p && subscribedIds.has(p)) result.add(id)
-  }
-  for (const [id, override] of Object.entries(state.cardOverrides)) {
-    if (override === 'out') result.delete(id)
-    else if (override === 'in') result.add(id)
+  for (const [id, p] of Object.entries(cardPartitions)) {
+    if (!p || !subscribedIds.has(p)) continue
+    if (state.cardOverrides[id] === 'out') continue
+    result.add(id)
   }
   return result
 }

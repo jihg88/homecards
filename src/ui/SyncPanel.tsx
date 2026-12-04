@@ -51,8 +51,9 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
         </div>
         <div className="modal-body">
           <p className="hint" style={{ marginTop: 0 }}>
-            采用 Syncthing 点对点同步，数据只在你的设备间直传，不经过任何云端。家长在电脑和手机上各配置一次配对后，
-            孩子以后只需打开 App 点「立即同步」。
+            采用 Syncthing 点对点同步，数据只在你的设备间直传，不经过任何云端。<b>点对点的前提是两端设备都开着且联网</b>——
+            比如手机想同步，电脑（或手机）上的 Syncthing 也要在线，它才能把改动传过去；电脑关机时手机端会等下次电脑上线再自动补上。
+            家长在电脑和手机上各配置一次配对后，孩子以后只需打开 App 点「立即同步」。
           </p>
           <div className="sync-status">
             <span className={`sync-dot ${status?.online ? 'on' : ''}`} />
