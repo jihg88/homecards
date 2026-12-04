@@ -1,6 +1,6 @@
 {
   "name": "homecards",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "HomeCards 家庭卡片库 - 本地优先的多端闪卡笔记软件",
   "main": "electron/main.cjs",
