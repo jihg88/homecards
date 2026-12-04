@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Card } from '../core/model'
 import { shuffle } from '../core/shuffle'
 import { resolveHtml } from '../storage/vault'
+import { renderFace } from '../core/cardRender'
 
 interface Props {
   cards: Card[]
@@ -26,7 +27,11 @@ export default function QuickReviewView({ cards, assetUrls, onExit }: Props) {
   const [passed, setPassed] = useState(0)
   const [mastered, setMastered] = useState(0)
 
-  const html = (key: string) => ({ __html: resolveHtml((current?.[key as keyof Card] as string) || '', assetUrls) })
+  const html = (key: string) => ({
+    __html: current && (key === 'front' || key === 'back')
+      ? renderFace(current[key] as string || '', current, key as 'front' | 'back', showBack, assetUrls)
+      : resolveHtml((current?.[key as keyof Card] as string) || '', assetUrls),
+  })
 
   const handlePass = () => {
     if (!current) return

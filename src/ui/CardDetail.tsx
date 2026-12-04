@@ -1,23 +1,32 @@
 import { useState } from 'react'
-import type { Card, NoteType } from '../core/model'
+import type { Card, NoteType, ReviewLog } from '../core/model'
 import { resolveHtml } from '../storage/vault'
+import { renderFace } from '../core/cardRender'
 import Lightbox from './Lightbox'
 
 interface Props {
   card: Card
   noteType?: NoteType
   assetUrls: Record<string, string>
+  logs?: ReviewLog[]
   onToggleFavorite: (card: Card) => void
   onToggleReview: (card: Card) => void
   onEdit: (card: Card) => void
   onClose: () => void
 }
 
-export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite, onToggleReview, onEdit, onClose }: Props) {
+export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFavorite, onToggleReview, onEdit, onClose }: Props) {
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const fields = noteType?.fields ?? ['front', 'back', 'remark']
-  const html = (key: string) => ({ __html: resolveHtml(card[key as keyof Card] as string || '', assetUrls) })
+  const myLogs = (logs ?? []).filter((l) => l.card === card.id)
+  const lastLog = myLogs[myLogs.length - 1]
+  // 预览也套用复习变形与涂鸦遮挡（showBack 前正面遮挡，点显示背面后恢复）
+  const html = (key: string) => ({
+    __html: key === 'front' || key === 'back'
+      ? renderFace(card[key] as string || '', card, key as 'front' | 'back', showBack, assetUrls)
+      : resolveHtml(card[key as keyof Card] as string || '', assetUrls),
+  })
 
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -55,7 +64,11 @@ export default function CardDetail({ card, noteType, assetUrls, onToggleFavorite
           )}
         </div>
         <div className="modal-foot">
-          <span className="hint">到期 {card.sched.due} · 间隔 {card.sched.interval} 天 · 复习 {card.sched.reps} 次</span>
+          <span className="hint">
+            {card.sched.reps === 0
+              ? '未学习 · 尚未进入记忆计划'
+              : `复习 ${card.sched.reps} 次 · 遗忘 ${card.sched.lapses} 次 · 间隔 ${card.sched.interval} 天${lastLog ? ` · 上次 ${lastLog.at.slice(0, 10)}` : ''}${card.inReview ? '' : ' · 已移出背诵（记录保留）'}`}
+          </span>
           <div className="spacer" />
           <button className="btn" onClick={() => setShowBack(!showBack)}>{showBack ? '收起背面' : '显示背面'}</button>
           <button className="btn primary" onClick={() => onEdit(card)}>编辑</button>

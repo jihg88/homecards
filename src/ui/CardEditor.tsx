@@ -15,12 +15,14 @@ interface Props {
   onSave: (card: Card) => void
   onCancel: () => void
   onUploadImage: (file: File) => Promise<string>
+  onAddChild?: (parentId: string | null) => Promise<void>
+  onSaveAndContinue?: (card: Card) => Promise<void>  // 连续制卡：保存后清空正文、保留分区，停留页面
 }
 
 type Syntax = 'html' | 'md'
 interface SourceMode { field: string; syntax: Syntax }
 
-export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, onCancel, onUploadImage }: Props) {
+export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, onCancel, onUploadImage, onAddChild, onSaveAndContinue }: Props) {
   const [draft, setDraft] = useState<Card>({ ...card, tags: card.tags ?? [] })
   const [activeField, setActiveField] = useState<string>('front')
   const [uploading, setUploading] = useState(false)
@@ -86,7 +88,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
     }
   }
 
-  const save = () => {
+  const buildCard = (): Card | null => {
     const tags = [...new Set(tagText.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean))]
     const next: Card = { ...draft, tags }
     // 源码模式停留在 MD 时，保存前转成 HTML，保证阅读/复习端正常渲染
@@ -95,10 +97,23 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
     }
     if (!(next.front || '').replace(/<[^>]*>/g, '').trim() && next.images.length === 0) {
       setError('正面内容不能为空')
-      return
+      return null
     }
     if (!next.transform || Object.values(next.transform).every((v) => !v)) delete next.transform
-    onSave(next)
+    return next
+  }
+
+  const save = () => { const next = buildCard(); if (next) onSave(next) }
+
+  const saveAndContinue = async () => {
+    const next = buildCard()
+    if (!next) return
+    await onSaveAndContinue?.(next)
+    // 清空正文与图片，保留分区/牌组类型/收藏状态
+    setDraft({ ...draft, id: `c-${Math.random().toString(36).slice(2, 8)}`, front: '', back: '', remark: '', images: [], doodleMasks: {}, transform: undefined })
+    setTagText('')
+    setSourceMode(null)
+    setError('')
   }
 
   const updateTransform = (patch: Partial<CardTransform>) => {
@@ -169,8 +184,13 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
               value={(draft[field as keyof Card] as string) || ''}
               onChange={(html) => setField(field, html)}
               onFocusField={() => setActiveField(field)}
-              placeholder={field === 'front' ? '在这里输入题目…' : ''}
+              placeholder={
+                noteType?.id === 'cloze' ? '输入文字，选中关键词后点工具栏「｛｛挖空｝｝」插入遮挡标记…'
+                : noteType?.id === 'recite' ? '输入全文（古诗词/段落），复习时自动随机遮挡部分句子…'
+                : field === 'front' ? '在这里输入题目…' : ''
+              }
               onInsertImage={() => fileRef.current?.click()}
+              clozeMode={noteType?.id === 'cloze' || noteType?.id === 'recite'}
             />
           )}
         </div>
@@ -231,6 +251,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
         <div className="spacer" />
         {error && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</span>}
         <button className="btn" onClick={onCancel}>取消</button>
+        {onSaveAndContinue && <button className="btn" onClick={saveAndContinue}>保存并继续制卡</button>}
         <button className="btn primary" onClick={save}>保存</button>
       </div>
 
@@ -242,6 +263,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
           value={draft.partition ?? null}
           onConfirm={(id) => { setDraft((d) => ({ ...d, partition: id })); setPickerOpen(false) }}
           onClose={() => setPickerOpen(false)}
+          onAddChild={onAddChild}
         />
       )}
 

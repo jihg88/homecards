@@ -6,9 +6,10 @@ interface Props {
   placeholder?: string
   onInsertImage?: () => void
   onFocusField?: () => void
+  clozeMode?: boolean
 }
 
-export default function RichTextEditor({ value, onChange, placeholder, onInsertImage, onFocusField }: Props) {
+export default function RichTextEditor({ value, onChange, placeholder, onInsertImage, onFocusField, clozeMode }: Props) {
   const ref = useRef<HTMLDivElement>(null)
 
   // 只在挂载时灌入初值，避免输入时光标跳动
@@ -22,6 +23,12 @@ export default function RichTextEditor({ value, onChange, placeholder, onInsertI
   const exec = (cmd: string, arg?: string) => {
     ref.current?.focus()
     document.execCommand(cmd, false, arg)
+    emit()
+  }
+
+  const insertCloze = () => {
+    ref.current?.focus()
+    document.execCommand('insertText', false, '{{挖空}}')
     emit()
   }
 
@@ -45,6 +52,12 @@ export default function RichTextEditor({ value, onChange, placeholder, onInsertI
         <button title="清除格式" onClick={() => exec('removeFormat')}>⌫</button>
         <div className="sep" />
         <button title="插入图片" onClick={() => onInsertImage?.()}>🖼</button>
+        {clozeMode && (
+          <>
+            <div className="sep" />
+            <button className="cloze-tool" title="插入挖空标记，复习时该词留白，显示背面后标红" onClick={insertCloze}>｛｛挖空｝｝</button>
+          </>
+        )}
       </div>
       <div
         ref={ref}

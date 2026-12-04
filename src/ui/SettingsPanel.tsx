@@ -92,6 +92,20 @@ export default function SettingsPanel({ settings, logs, cards, onSaveSettings, o
               </div>
               <div className="settings-row">
                 <div>
+                  <label className="checkbox">应用字体大小</label>
+                  <div className="desc">0 = 跟随设备默认（电脑 14px / 手机 16px）；可填 12–22 自定义显示效果。</div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="22"
+                    value={draft.uiFontSize ?? 0}
+                    onChange={(e) => setDraft({ ...draft, uiFontSize: Math.max(0, Math.min(22, Number(e.target.value) || 0)) })}
+                    style={{ marginTop: 8, padding: 6, width: 120 }}
+                  />
+                </div>
+              </div>
+              <div className="settings-row">
+                <div>
                   <label className="checkbox">常规复习每日新学上限</label>
                   <div className="desc">每天从背诵牌组的新卡中随机抽取这么多张进入复习；到期复习卡不受限制。</div>
                   <input

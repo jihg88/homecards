@@ -3,6 +3,7 @@ import type { Card, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
 import { resolveHtml } from '../storage/vault'
+import { renderFace } from '../core/cardRender'
 import Lightbox from './Lightbox'
 
 interface Props {
@@ -14,44 +15,6 @@ interface Props {
 }
 
 const RATINGS: Rating[] = ['pass', 'uncertain', 'sure', 'mastered']
-
-/** 应用复习变形：正面按配置隐藏内容，显示背面时恢复完整 */
-function applyTransform(html: string, card: Card, side: 'front' | 'back', revealed: boolean): string {
-  const t = card.transform
-  if (!t || revealed) return html
-  if (side === 'front') {
-    let out = html
-    if (t.swap) return resolveHtml(card.back || '', {})
-    if (t.imageQuiz) out = out.replace(/<(p|div)[^>]*>(?![\s\S]*?<img)[\s\S]*?<\/\1>/g, '')
-    if (t.maskText) {
-      const escaped = t.maskText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      out = out.replace(new RegExp(escaped, 'g'), '<span class="cloze-mask">________</span>')
-    }
-    return out
-  }
-  if (t.swap) return resolveHtml(card.front || '', {})
-  return html
-}
-
-/** 涂鸦挖空：正面给图片叠上遮罩层，背面恢复原图 */
-function applyDoodle(html: string, card: Card, side: 'front' | 'back', revealed: boolean, assetUrls: Record<string, string>): string {
-  if (!card.doodleMasks || side !== 'front' || revealed) return html
-  let out = html
-  for (const [imgPath, maskPath] of Object.entries(card.doodleMasks)) {
-    const maskUrl = assetUrls[maskPath]
-    if (!maskUrl) continue
-    // 先解析原图为 dataUrl，再在其后插入绝对定位的遮罩层
-    const resolved = resolveHtml(`src="${imgPath}"`, assetUrls)
-    const dataUrl = resolved.match(/src="(data:[^"]+)"/)?.[1]
-    if (!dataUrl) continue
-    const escaped = imgPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    out = out.replace(
-      new RegExp(`(<img[^>]*src="(?:assets\\/)?${escaped}"[^>]*>)`, 'g'),
-      `<span class="doodle-stack">$1<img class="doodle-mask" src="${maskUrl}" alt="遮挡"></span>`,
-    )
-  }
-  return out
-}
 
 export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }: Props) {
   const [index, setIndex] = useState(0)
@@ -88,11 +51,9 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit }:
     )
   }
 
-  const faceHtml = (side: 'front' | 'back') => {
-    const transformed = applyTransform((card[side] as string) || '', card, side, showBack)
-    const doodled = applyDoodle(transformed, card, side, showBack, assetUrls)
-    return { __html: resolveHtml(doodled, assetUrls) }
-  }
+  const faceHtml = (side: 'front' | 'back') => ({
+    __html: renderFace((card[side] as string) || '', card, side, showBack, assetUrls),
+  })
 
   const rate = (rating: Rating) => {
     onRate(card, rating)

@@ -7,10 +7,11 @@ interface Props {
   value: string | null
   onConfirm: (id: string | null) => void
   onClose: () => void
+  onAddChild?: (parentId: string | null) => Promise<void>
 }
 
 /** 逐级展开的分区选择器：点某层才展开其子层，选中高亮，确认才生效 */
-export default function PartitionPicker({ tree, value, onConfirm, onClose }: Props) {
+export default function PartitionPicker({ tree, value, onConfirm, onClose, onAddChild }: Props) {
   const nodes = sortedNodes(tree)
   const [trail, setTrail] = useState<string[]>(value ? partitionChainIds(tree, value) : [])
   const [pending, setPending] = useState<string | null>(value)
@@ -64,6 +65,19 @@ export default function PartitionPicker({ tree, value, onConfirm, onClose }: Pro
             </div>
           ))}
           <p className="hint" style={{ marginTop: 8 }}>点某层只预览展开它的下一级，不会立即生效；选到目标层级后点「确认分区」。</p>
+          {onAddChild && (
+            <button
+              className="btn"
+              style={{ marginTop: 10, width: '100%' }}
+              onClick={async () => {
+                await onAddChild(pending)
+                // 创建后自动展开到新分区所在层
+                setTrail(pending ? [...trail.filter((id) => id !== pending), pending] : [])
+              }}
+            >
+              ＋ 在当前选中节点下新建子分区{pending ? `（${tree.nodes.find((n) => n.id === pending)?.name ?? ''}）` : '（根目录）'}
+            </button>
+          )}
         </div>
         <div className="modal-foot">
           <div className="spacer" />

@@ -13,13 +13,18 @@ interface Props {
     frontHtml: string; backHtml: string; partition: string | null
     favorite: boolean; inReview: boolean
     images: { dataUrl: string; side: 'front' | 'back' }[]
-  }) => Promise<void>
+  }) => Promise<number>
+  onAddChild?: (parentId: string | null) => Promise<void>
+  onSwitchEditor: (draft: {
+    type: string; frontHtml: string; backHtml: string; partition: string | null
+    images: { dataUrl: string; side: 'front' | 'back' }[]
+  }) => void
   onCancel: () => void
 }
 
 type Side = 'front' | 'back'
 
-export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, onCancel }: Props) {
+export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, onAddChild, onSwitchEditor, onCancel }: Props) {
   const [type, setType] = useState('standard')
   const [partition, setPartition] = useState<string>(lastPartition ?? '')
   const [frontText, setFrontText] = useState('')
@@ -53,6 +58,21 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
     setCropping(null)
   }
 
+  const buildDraft = () => {
+    const images: { dataUrl: string; side: Side }[] = []
+    let frontHtml = frontText.trim() ? `<p>${escapeHtml(frontText.trim())}</p>` : ''
+    let backHtml = backText.trim() ? `<p>${escapeHtml(backText.trim())}</p>` : ''
+    if (frontImg) {
+      frontHtml += `<p><img src="__IMG0__" style="max-width:100%"></p>`
+      images.push({ dataUrl: frontImg, side: 'front' })
+    }
+    if (backImg) {
+      backHtml += `<p><img src="__IMG${images.length}__" style="max-width:100%"></p>`
+      images.push({ dataUrl: backImg, side: 'back' })
+    }
+    return { type, frontHtml, backHtml, partition: partition || null, images }
+  }
+
   const save = async () => {
     if (!frontText.trim() && !frontImg) {
       setError('正面至少要有文字或图片')
@@ -61,23 +81,19 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
     setSaving(true)
     setError('')
     try {
-      const images: { dataUrl: string; side: Side }[] = []
-      let frontHtml = frontText.trim() ? `<p>${escapeHtml(frontText.trim())}</p>` : ''
-      let backHtml = backText.trim() ? `<p>${escapeHtml(backText.trim())}</p>` : ''
-      if (frontImg) {
-        frontHtml += `<p><img src="__IMG0__" style="max-width:100%"></p>`
-        images.push({ dataUrl: frontImg, side: 'front' })
-      }
-      if (backImg) {
-        backHtml += `<p><img src="__IMG${images.length}__" style="max-width:100%"></p>`
-        images.push({ dataUrl: backImg, side: 'back' })
-      }
+      const { type, frontHtml, backHtml, partition, images } = buildDraft()
       await onSave({
-        type, frontHtml, backHtml, partition: partition || null,
+        type, frontHtml, backHtml, partition,
         favorite: false, inReview: false, images,
       })
+      // 连续制卡：清空正文与图片，保留分区和牌组类型，停留在当前页
+      setFrontText('')
+      setBackText('')
+      setFrontImg(null)
+      setBackImg(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
       setSaving(false)
     }
   }
@@ -85,9 +101,10 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
   return (
     <div className="mobile-capture">
       <div className="content-head">
-        <span className="crumb">📱 快速录题</span>
-        <span className="substat">拍照 → 裁剪 → 预览 → 保存</span>
+        <span className="crumb">＋ 制卡</span>
+        <span className="substat">拍照 → 裁剪 → 预览 → 保存，可连续录入</span>
         <div className="spacer" />
+        <button className="btn sm" onClick={() => onSwitchEditor(buildDraft())}>完整编辑</button>
         <button className="btn" onClick={onCancel}>返回</button>
       </div>
 
@@ -154,6 +171,7 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
           value={partition || null}
           onConfirm={(id) => { changePartition(id ?? ''); setPickerOpen(false) }}
           onClose={() => setPickerOpen(false)}
+          onAddChild={onAddChild}
         />
       )}
     </div>

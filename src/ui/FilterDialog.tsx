@@ -6,6 +6,8 @@ export interface FilterResult {
   scope: string[] | null
   cardIds: string[] | null
   tags: string[] | null
+  favoriteOnly: boolean
+  reviewOnly: boolean
 }
 
 interface Props {
@@ -14,6 +16,8 @@ interface Props {
   initialScope: string[] | null
   initialCardIds: string[] | null
   initialTags: string[] | null
+  initialFavoriteOnly?: boolean
+  initialReviewOnly?: boolean
   onApply: (result: FilterResult) => void
   onQuickReview: (result: FilterResult) => void
   onClose: () => void
@@ -26,12 +30,14 @@ function stripHtml(html: string): string {
 }
 
 export default function FilterDialog({
-  tree, cards, initialScope, initialCardIds, initialTags, onApply, onQuickReview, onClose,
+  tree, cards, initialScope, initialCardIds, initialTags, initialFavoriteOnly, initialReviewOnly, onApply, onQuickReview, onClose,
 }: Props) {
   const [tab, setTab] = useState<'partition' | 'tag' | 'card'>('partition')
   const [parts, setParts] = useState<Set<string>>(new Set(initialScope ?? []))
   const [cardIds, setCardIds] = useState<Set<string>>(new Set(initialCardIds ?? []))
   const [tags, setTags] = useState<Set<string>>(new Set(initialTags ?? []))
+  const [favoriteOnly, setFavoriteOnly] = useState(Boolean(initialFavoriteOnly))
+  const [reviewOnly, setReviewOnly] = useState(Boolean(initialReviewOnly))
   const [search, setSearch] = useState('')
   const [partSearch, setPartSearch] = useState('')
 
@@ -74,10 +80,10 @@ export default function FilterDialog({
   }
 
   const apply = (mode: 'browse' | 'quick') => {
-    const result: FilterResult =
-      tab === 'partition' ? { scope: parts.size ? [...parts] : null, cardIds: null, tags: null }
+    const base = tab === 'partition' ? { scope: parts.size ? [...parts] : null, cardIds: null, tags: null }
       : tab === 'tag' ? { scope: null, cardIds: null, tags: tags.size ? [...tags] : null }
       : { scope: null, cardIds: cardIds.size ? [...cardIds] : null, tags: null }
+    const result: FilterResult = { ...base, favoriteOnly, reviewOnly }
     if (mode === 'quick') onQuickReview(result)
     else onApply(result)
   }
@@ -91,6 +97,11 @@ export default function FilterDialog({
           <button className="icon-btn" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body">
+          <div className="filter-rules">
+            <div className="field-label" style={{ marginBottom: 6 }}>优先规则（可与下方任意筛选叠加）</div>
+            <label className="checkbox"><input type="checkbox" checked={favoriteOnly} onChange={(e) => setFavoriteOnly(e.target.checked)} /> ⭐ 只显示收藏</label>
+            <label className="checkbox"><input type="checkbox" checked={reviewOnly} onChange={(e) => setReviewOnly(e.target.checked)} /> 📚 只显示纳入背诵</label>
+          </div>
           <div className="tabs">
             <button className={tab === 'partition' ? 'active' : ''} onClick={() => setTab('partition')}>按分区多选</button>
             <button className={tab === 'tag' ? 'active' : ''} onClick={() => setTab('tag')}>按标签筛选</button>

@@ -66,6 +66,7 @@ export interface Settings {
   dailyNewLimit: number        // 常规复习每天随机新学上限
   confirmClearFilter: boolean  // 用分区跳转清除高级筛选时弹窗确认
   imageMaxEdge: number         // 图片压缩最长边；0 = 不压缩原图
+  uiFontSize: number           // 应用字体大小；0 = 跟随默认（桌面14/手机16）
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -74,6 +75,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyNewLimit: 20,
   confirmClearFilter: true,
   imageMaxEdge: 720,
+  uiFontSize: 0,
 }
 
 export interface ReviewLog {

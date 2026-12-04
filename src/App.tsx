@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Card, Rating, ReviewLog, Settings, TreeNode } from './core/model'
 import { makeCard, todayStr, uid } from './core/model'
 import { buildRegularQueue, cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
@@ -39,6 +39,8 @@ export default function App() {
   const [filterScope, setFilterScope] = useState<string[] | null>(null)
   const [filterCardIds, setFilterCardIds] = useState<string[] | null>(null)
   const [filterTags, setFilterTags] = useState<string[] | null>(null)
+  const [filterFavoriteOnly, setFilterFavoriteOnly] = useState(false)
+  const [filterReviewOnly, setFilterReviewOnly] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [editingCard, setEditingCard] = useState<Card | null>(null)
@@ -52,6 +54,53 @@ export default function App() {
   const [users, setUsers] = useState<UserInfo[]>([])
   const [userOpen, setUserOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const viewStack = useRef<View[]>([])
+
+  const navigate = useCallback((next: View) => {
+    setView((cur) => {
+      if (cur === next) return cur
+      viewStack.current.push(cur)
+      return next
+    })
+    setSidebarOpen(false)
+  }, [])
+
+  const goBack = useCallback(() => {
+    const prev = viewStack.current.pop() ?? 'browse'
+    setView(prev)
+    setDetailCard(null)
+    setSidebarOpen(false)
+  }, [])
+
+  const goHome = useCallback(() => {
+    viewStack.current = []
+    setView('browse')
+    setDetailCard(null)
+    setSidebarOpen(false)
+  }, [])
+
+  // 打开弹窗时收起侧栏，避免手机上层级遮挡
+  useEffect(() => {
+    if (filterOpen || userOpen || settingsOpen || detailCard) setSidebarOpen(false)
+  }, [filterOpen, userOpen, settingsOpen, detailCard])
+
+  // 应用自定义字体大小
+  useEffect(() => {
+    const size = data?.settings.uiFontSize ?? 0
+    document.documentElement.style.fontSize = size > 0 ? `${size}px` : ''
+  }, [data?.settings.uiFontSize])
+
+  // 拦截手机系统返回键：有视图栈就返回上一页，否则留在主页（避免误退出）
+  useEffect(() => {
+    const onPop = () => {
+      // 无论栈是否为空都补一条历史，系统返回键只回退应用内页面，不退出 APP
+      history.pushState(null, '', location.href)
+      if (viewStack.current.length > 0) goBack()
+    }
+    history.pushState(null, '', location.href)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [goBack])
 
   const deviceId = useMemo(() => {
     let id = localStorage.getItem('hc:deviceId')
@@ -100,7 +149,7 @@ export default function App() {
   const setVault = async (p: string) => {
     await storage.setVaultPath(p)
     setVaultPathState(p)
-    setView('browse')
+    goHome()
     setDetailCard(null)
     await reload(p)
     notify('知识库已切换')
@@ -115,7 +164,7 @@ export default function App() {
     if (!vaultPath) return
     await switchUser(storage, vaultPath, id)
     setUserId(id)
-    setView('browse')
+    goHome()
     setDetailCard(null)
     setEditingCard(null)
     await reload(vaultPath, id)
@@ -149,26 +198,34 @@ export default function App() {
     }
   }
 
-  // 高级筛选最高优先；否则按左侧选中的分区（含子孙）过滤
+  // 高级筛选最高优先；否则按左侧选中的分区（含子孙）过滤。收藏/背诵规则作为叠加过滤
+  const applyFlags = (list: Card[]) => list
+    .filter((c) => !filterFavoriteOnly || c.favorite)
+    .filter((c) => !filterReviewOnly || c.inReview)
+
   const visibleCards = useMemo(() => {
     if (!data) return []
-    if (filterScope || filterCardIds || filterTags) {
-      let list = cardsInScope(data.cards, data.tree, filterScope)
+    let list: Card[]
+    if (filterScope || filterCardIds || filterTags || filterFavoriteOnly || filterReviewOnly) {
+      list = cardsInScope(data.cards, data.tree, filterScope)
       if (filterCardIds) list = list.filter((c) => filterCardIds!.includes(c.id))
       if (filterTags) list = list.filter((c) => filterTags.some((t) => (c.tags ?? []).includes(t)))
-      return list
+    } else {
+      list = cardsInBranch(data.cards, data.tree, selectedNode)
     }
-    return cardsInBranch(data.cards, data.tree, selectedNode)
-  }, [data, filterScope, filterCardIds, filterTags, selectedNode])
+    return applyFlags(list)
+  }, [data, filterScope, filterCardIds, filterTags, filterFavoriteOnly, filterReviewOnly, selectedNode])
 
-  const hasActiveFilter = Boolean(filterScope || filterCardIds || filterTags)
+  const hasActiveFilter = Boolean(filterScope || filterCardIds || filterTags || filterFavoriteOnly || filterReviewOnly)
 
   const doSelectNode = (id: string | null) => {
     setSelectedNode(id)
     setFilterScope(null)
     setFilterCardIds(null)
     setFilterTags(null)
-    setView('browse')
+    setFilterFavoriteOnly(false)
+    setFilterReviewOnly(false)
+    goHome()
     setSidebarOpen(false)
   }
 
@@ -178,7 +235,9 @@ export default function App() {
       ? `标签：${filterTags.join('、')}`
       : filterScope
         ? filterScope.map((id) => data?.tree.nodes.find((n) => n.id === id)?.name ?? id).join('、')
-        : null
+        : filterFavoriteOnly || filterReviewOnly
+          ? [filterFavoriteOnly ? '⭐ 收藏' : '', filterReviewOnly ? '📚 背诵' : ''].filter(Boolean).join(' + ')
+          : null
 
   const title = selectedNode
     ? data?.tree.nodes.find((n) => n.id === selectedNode)?.name ?? '分区'
@@ -205,9 +264,11 @@ export default function App() {
     setFilterScope(result.scope)
     setFilterCardIds(result.cardIds)
     setFilterTags(result.tags)
+    setFilterFavoriteOnly(result.favoriteOnly)
+    setFilterReviewOnly(result.reviewOnly)
     setSelectedNode(null)
     setFilterOpen(false)
-    setView('browse')
+    goHome()
   }
 
   const startQuickReview = (result: FilterResult) => {
@@ -215,6 +276,8 @@ export default function App() {
     let list = cardsInScope(data.cards, data.tree, result.scope)
     if (result.cardIds) list = list.filter((c) => result.cardIds!.includes(c.id))
     if (result.tags) list = list.filter((c) => result.tags!.some((t) => (c.tags ?? []).includes(t)))
+    if (result.favoriteOnly) list = list.filter((c) => c.favorite)
+    if (result.reviewOnly) list = list.filter((c) => c.inReview)
     if (list.length === 0) {
       notify('所选范围没有卡片')
       return
@@ -222,7 +285,7 @@ export default function App() {
     setQuickCards(list)
     setFilterOpen(false)
     setDetailCard(null)
-    setView('quick')
+    navigate('quick')
   }
 
   /** 涂鸦遮罩：编辑器里是 dataUrl，落盘成独立资源文件并换成相对路径 */
@@ -242,16 +305,31 @@ export default function App() {
     return { ...card, doodleMasks: masks }
   }
 
-  const saveCardNow = async (card: Card) => {
-    if (!vaultPath || !data) return
+  const persistCard = async (card: Card): Promise<Card> => {
+    if (!vaultPath || !data) return card
     const nextCard = await persistDoodleMasks(card)
     const follow = data.settings.favoriteSyncsReview && nextCard.favorite && !nextCard.inReview
-    await saveCard(storage, vaultPath, follow ? { ...nextCard, inReview: true } : nextCard, deviceId, userId)
+    const saved = follow ? { ...nextCard, inReview: true } : nextCard
+    await saveCard(storage, vaultPath, saved, deviceId, userId)
     await reload(vaultPath)
+    return saved
+  }
+
+  const saveCardNow = async (card: Card) => {
+    await persistCard(card)
     setEditingCard(null)
     setDetailCard(null)
-    setView('browse')
+    goHome()
     notify('卡片已保存')
+  }
+
+  const saveCardAndContinue = async (card: Card) => {
+    await persistCard(card)
+    const pName = card.partition ? data?.tree.nodes.find((n) => n.id === card.partition)?.name ?? '该分区' : '未分区'
+    const count = card.partition
+      ? cardsInBranch(data?.cards ?? [], data?.tree ?? { version: 1, nodes: [] }, card.partition).length + 1
+      : (data?.cards.length ?? 0) + 1
+    notify(`已保存 · ${pName}现有 ${count} 张，可继续制卡`)
   }
 
   const toggleFavorite = async (card: Card) => {
@@ -372,7 +450,7 @@ export default function App() {
     favorite: boolean; inReview: boolean
     images: { dataUrl: string; side: 'front' | 'back' }[]
   }) => {
-    if (!vaultPath || !data) return
+    if (!vaultPath || !data) return 0
     let frontHtml = draft.frontHtml
     let backHtml = draft.backHtml
     const imagePaths: string[] = []
@@ -391,8 +469,35 @@ export default function App() {
     }
     await saveCard(storage, vaultPath, card, deviceId, userId)
     await reload(vaultPath)
-    setView('browse')
-    notify('卡片已保存')
+    const count = card.partition
+      ? cardsInBranch(data.cards, data.tree, card.partition).length + 1
+      : data.cards.length + 1
+    const pName = card.partition ? data.tree.nodes.find((n) => n.id === card.partition)?.name ?? '该分区' : '未分区'
+    notify(`已保存 · ${pName}现有 ${count} 张，可继续录题`)
+    return count
+  }
+
+  const switchMobileToEditor = async (draft: {
+    type: string; frontHtml: string; backHtml: string; partition: string | null
+    images: { dataUrl: string; side: 'front' | 'back' }[]
+  }) => {
+    if (!vaultPath) return
+    let frontHtml = draft.frontHtml
+    let backHtml = draft.backHtml
+    const imagePaths: string[] = []
+    for (let i = 0; i < draft.images.length; i++) {
+      const path = `assets/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}.webp`
+      await storage.writeBinary(join(vaultPath, path), draft.images[i].dataUrl.split(',')[1] || '')
+      setAssetUrls((prev) => ({ ...prev, [path]: draft.images[i].dataUrl }))
+      imagePaths.push(path)
+      frontHtml = frontHtml.replace(`__IMG${i}__`, path)
+      backHtml = backHtml.replace(`__IMG${i}__`, path)
+    }
+    setEditingCard({
+      ...makeCard(draft.type ?? 'standard', draft.partition, deviceId),
+      front: frontHtml, back: backHtml, images: imagePaths,
+    })
+    navigate('editor')
   }
 
   const startReview = () => {
@@ -401,7 +506,7 @@ export default function App() {
     setReviewQueue(pool)
     setReviewKey((k) => k + 1)
     setDetailCard(null)
-    setView('review')
+    navigate('review')
   }
 
   const rateCard = async (card: Card, rating: Rating) => {
@@ -446,8 +551,11 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app ${view === 'review' || view === 'quick' ? 'focus-mode' : ''}`}>
       <header className="topbar">
+        {viewStack.current.length > 0 && (
+          <button className="btn back-btn" title="返回上一页" onClick={goBack}>← 返回</button>
+        )}
         <button className="btn menu-btn" title="展开/收起知识分区" onClick={() => setSidebarOpen((v) => !v)}>☰</button>
         <span className="logo">HomeCards <small>家庭卡片库</small></span>
         {storage.kind === 'browser' ? (
@@ -467,12 +575,7 @@ export default function App() {
         </button>
         <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置/统计</button>
         <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
-        <button className="btn sm" onClick={() => setView('mobile')}>📱 快速录题</button>
-        <button className="btn primary" onClick={() => {
-          setEditingCard(makeCard(data.noteTypes.types[0]?.id ?? 'standard', selectedNode, deviceId))
-          setDetailCard(null)
-          setView('editor')
-        }}>＋ 新增卡片</button>
+        <button className="btn primary" onClick={() => navigate('mobile')}>＋ 制卡</button>
         <button className="btn primary" onClick={startReview}>▶ 常规复习</button>
       </header>
 
@@ -501,11 +604,11 @@ export default function App() {
               assetUrls={assetUrls}
               title={title}
               scopeLabel={scopeLabel}
-              onClearScope={() => { setFilterScope(null); setFilterCardIds(null); setFilterTags(null) }}
+              onClearScope={() => { setFilterScope(null); setFilterCardIds(null); setFilterTags(null); setFilterFavoriteOnly(false); setFilterReviewOnly(false) }}
               onOpen={setDetailCard}
               onToggleFavorite={toggleFavorite}
               onToggleReview={toggleReview}
-              onEdit={(c) => { setEditingCard(c); setDetailCard(null); setView('editor') }}
+              onEdit={(c) => { setEditingCard(c); setDetailCard(null); navigate('editor') }}
               onDelete={async (c) => {
                 try {
                   await deleteCard(storage, vaultPath, c.id, userId)
@@ -528,8 +631,10 @@ export default function App() {
               noteTypes={data.noteTypes}
               assetUrls={assetUrls}
               onSave={saveCardNow}
-              onCancel={() => { setEditingCard(null); setView('browse') }}
+              onSaveAndContinue={saveCardAndContinue}
+              onCancel={() => { setEditingCard(null); goBack() }}
               onUploadImage={uploadImage}
+              onAddChild={addChild}
             />
           )}
           {view === 'review' && (
@@ -538,12 +643,12 @@ export default function App() {
               queue={reviewQueue}
               assetUrls={assetUrls}
               onRate={rateCard}
-              onExit={() => setView('browse')}
-              onEdit={(c) => { setEditingCard(c); setView('editor') }}
+              onExit={goBack}
+              onEdit={(c) => { setEditingCard(c); navigate('editor') }}
             />
           )}
           {view === 'quick' && (
-            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onExit={() => setView('browse')} />
+            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onExit={goBack} />
           )}
           {view === 'mobile' && (
             <MobileCapture
@@ -551,7 +656,9 @@ export default function App() {
               noteTypes={data.noteTypes}
               lastPartition={localStorage.getItem('hc:lastPartition')}
               onSave={saveMobileCard}
-              onCancel={() => setView('browse')}
+              onAddChild={addChild}
+              onSwitchEditor={switchMobileToEditor}
+              onCancel={goBack}
             />
           )}
         </main>
@@ -564,6 +671,8 @@ export default function App() {
           initialScope={filterScope}
           initialCardIds={filterCardIds}
           initialTags={filterTags}
+          initialFavoriteOnly={filterFavoriteOnly}
+          initialReviewOnly={filterReviewOnly}
           onApply={applyFilter}
           onQuickReview={startQuickReview}
           onClose={() => setFilterOpen(false)}
@@ -594,9 +703,10 @@ export default function App() {
           card={detailCard}
           noteType={data.noteTypes.types.find((t) => t.id === detailCard.type)}
           assetUrls={assetUrls}
+          logs={logs}
           onToggleFavorite={toggleFavorite}
           onToggleReview={toggleReview}
-          onEdit={(c) => { setEditingCard(c); setDetailCard(null); setView('editor') }}
+          onEdit={(c) => { setEditingCard(c); setDetailCard(null); navigate('editor') }}
           onClose={() => setDetailCard(null)}
         />
       )}

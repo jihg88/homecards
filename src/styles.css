@@ -25,6 +25,10 @@ img { max-width: 100%; }
 
 .app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .menu-btn { display: none; font-size: 20px; padding: 6px 12px; }
+.back-btn { color: var(--primary); border-color: #bfdbfe; }
+@media (max-width: 720px) {
+  .back-btn { min-height: 44px; padding: 8px 12px; font-size: 14px; }
+}
 .sidebar-backdrop { display: none; }
 .sidebar-close { display: none; }
 
@@ -136,7 +140,7 @@ img { max-width: 100%; }
 
 /* 卡片查看弹窗 */
 .overlay {
-  position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; z-index: 30; padding: 24px;
+  position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 24px;
 }
 .modal { background: var(--panel); border-radius: 12px; width: min(760px, 100%); max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.2); overflow: hidden; }
 .modal-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; font-weight: 600; }
@@ -184,6 +188,8 @@ img { max-width: 100%; }
 .filter-item .spacer { flex: 1; }
 .filter-item small { color: var(--muted); }
 .filter-search { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 10px; }
+.filter-rules { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.filter-rules .field-label { width: 100%; margin: 0 0 2px; }
 
 /* 欢迎页 */
 .welcome { max-width: 620px; margin: 12vh auto; background: var(--panel); padding: 40px; border-radius: 14px; box-shadow: var(--shadow); text-align: center; }
@@ -237,7 +243,9 @@ img { max-width: 100%; }
 .capture-form { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; box-shadow: var(--shadow); }
 .capture-preview { max-width: 100%; max-height: 260px; border: 1px solid var(--border); border-radius: 6px; }
 .capture-empty { border: 1px dashed var(--border); border-radius: 7px; padding: 18px; text-align: center; color: var(--muted); font-size: 12px; }
-.cloze-mask { color: #2563eb; letter-spacing: 2px; user-select: none; }
+.cloze-mask { color: #2563eb; letter-spacing: 2px; user-select: none; background: #eff6ff; padding: 0 3px; border-radius: 3px; }
+.cloze-reveal { color: #dc2626; font-weight: 700; background: #fef2f2; padding: 0 2px; border-radius: 3px; }
+.cloze-tool { color: #1d4ed8; font-size: 12px !important; font-weight: 600; padding: 0 8px !important; }
 .tag-chip { display: inline-block; background: #eef2ff; color: #4338ca; border-radius: 10px; padding: 1px 7px; font-size: 11px; white-space: nowrap; }
 .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); z-index: 80; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; cursor: zoom-out; }
 .lightbox img { max-width: 94vw; max-height: 88vh; object-fit: contain; }
@@ -322,6 +330,20 @@ img { max-width: 100%; }
 .lb-tools { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; z-index: 2; }
 .lb-tools button { width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,.4); background: rgba(0,0,0,.5); color: #fff; font-size: 18px; }
 .lb-tools button:hover { background: rgba(0,0,0,.75); }
+
+/* 专注模式：复习/临时复习时隐藏制卡相关栏位，放大卡片主体 */
+.app.focus-mode .topbar .menu-btn,
+.app.focus-mode .topbar .vault-path,
+.app.focus-mode .topbar .btn.sm:not(.back-btn) { display: none; }
+.app.focus-mode .sidebar,
+.app.focus-mode .sidebar-backdrop { display: none; }
+.app.focus-mode .content { padding-top: 16px; }
+.app.focus-mode .review-card { min-height: 60vh; font-size: 22px; padding: 40px; }
+@media (max-width: 720px) {
+  .app.focus-mode .topbar { min-height: 44px; padding: 6px 10px; }
+  .app.focus-mode .review-card { min-height: 58vh; font-size: 18px; padding: 18px 14px; }
+  .app.focus-mode .review-card img { max-height: 56vh; }
+}
 
 /* 逐级展开的分区选择器 */
 .pp-level { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }

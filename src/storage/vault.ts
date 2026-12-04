@@ -24,6 +24,8 @@ export const DEFAULT_NOTE_TYPES: NoteTypes = {
     { id: 'qa', name: '问答', fields: ['front', 'back'] },
     { id: 'blank', name: '空白自由', fields: ['front'] },
     { id: 'doodle', name: '涂鸦挖空', fields: ['front', 'back', 'remark'], doodle: true },
+    { id: 'cloze', name: '文字挖空', fields: ['front', 'back', 'remark'] },
+    { id: 'recite', name: '全文背诵', fields: ['front', 'back', 'remark'] },
   ],
 }
 
@@ -91,7 +93,15 @@ export interface VaultData {
 export async function loadVault(storage: VaultStorage, root: string, userId = 'u-default'): Promise<VaultData> {
   await ensureVault(storage, root)
   const tree = JSON.parse(await storage.read(join(root, 'tree.json'))) as Tree
-  const noteTypes = JSON.parse(await storage.read(join(root, 'note-types.json'))) as NoteTypes
+  const noteTypesRaw = JSON.parse(await storage.read(join(root, 'note-types.json'))) as NoteTypes
+  // 旧库补齐新增的牌组类型（文字挖空/全文背诵）
+  const noteTypes: NoteTypes = {
+    ...noteTypesRaw,
+    types: [
+      ...noteTypesRaw.types,
+      ...DEFAULT_NOTE_TYPES.types.filter((t) => !noteTypesRaw.types.some((x) => x.id === t.id)),
+    ],
+  }
   const names = await storage.list(join(root, 'cards'))
   const cards = await Promise.all(
     names
