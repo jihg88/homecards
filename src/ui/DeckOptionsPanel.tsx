@@ -60,9 +60,10 @@ export default function DeckOptionsPanel({
     if (!name) return
     const id = uid('opt')
     const np = { ...draft, id, name }
-    onSavePreset(np)
+    // 依次写完再切绑定，避免两次读改写 decks.json 相互覆盖
+    await Promise.resolve(onSavePreset(np))
+    await Promise.resolve(onSetPreset(node.id, id))
     setPresetId(id)
-    onSetPreset(node.id, id)
   }
 
   const stepsText = draft.learningSteps.join('m ') + 'm'
