@@ -67,7 +67,7 @@ export default function CardList({
     <div>
       <div className="content-head">
         <span className="crumb">{title}</span>
-        <span className="substat">共 {cards.length} 张 · 今日任务 {dueCount} 张</span>
+        <span className="substat">共 {cards.length} 张 · 待复习 {dueCount} 张</span>
         {scopeLabel && <span className="scope-tag">已筛选：{scopeLabel} <button className="icon-btn" onClick={onClearScope}>✕</button></span>}
         <div className="spacer" />
         <button className="btn sm" onClick={() => { setBatch(!batch); setChecked(new Set()) }}>{batch ? '退出批量' : '批量操作'}</button>
@@ -125,8 +125,16 @@ export default function CardList({
                     <span>{partitionChain(tree, card.partition).join(' / ') || '未分区'}</span>
                     <span>{card.type}</span>
                     {(card.tags ?? []).map((t) => <span className="tag-chip" key={t}>#{t}</span>)}
-                    {due && <span style={{ color: '#b45309' }}><span className="due-dot" />今日待复习</span>}
-                    <span>到期 {card.sched.due}</span>
+                    {card.sched.reps === 0 ? (
+                      <span className="meta-new">未学习</span>
+                    ) : card.sched.interval === 0 ? (
+                      <span style={{ color: '#b45309' }}><span className="due-dot" />学习中（今日）</span>
+                    ) : (
+                      <>
+                        {due && <span style={{ color: '#b45309' }}><span className="due-dot" />今日待复习</span>}
+                        <span>计划 {card.sched.due}</span>
+                      </>
+                    )}
                   </div>
                 </div>
                 <button className="btn sm" onClick={(e) => { e.stopPropagation(); onEdit(card) }}>编辑</button>

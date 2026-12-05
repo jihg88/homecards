@@ -17,35 +17,53 @@ interface Props {
   ) => Promise<{ ok: number; skip: number; fail: number }>
 }
 
-/** 解析粘贴的单词表：英文 + 中文释义（忽略 Unit 标题、页码） */
+/**
+ * 解析粘贴的单词表（纯规则，不依赖 AI）。
+ * 能处理 OCR 常见的"多词粘连、换行错乱、页码混入"：
+ * 1) 先清掉页码 p.4、Unit/Unitl 标题；
+ * 2) 把整段当成一个字符串，用"英文串 + 中文串"配对扫描，
+ *    因此 "north北方;北方的northeast东北方;" 会被拆成两条；
+ * 3) 英文串允许 空格/连字符/撇号/省略号（短语：look for、go to ... for help）。
+ */
 export function parseWordList(text: string, allowNoChinese: boolean): WordRow[] {
   const out: WordRow[] = []
   const seen = new Set<string>()
-  for (const raw of text.split(/\r?\n/)) {
-    let line = raw.replace(/^\s*\*+\s*/, '').trim()
-    if (!line) continue
-    // 去掉末尾页码 p. 8 / 8
-    line = line.replace(/\s+p?\.?\s*\d+\s*$/i, '').trim()
-    const cnIdx = line.search(/[\u4e00-\u9fa5]/)
-    let word = '', meaning = ''
-    if (cnIdx > 0) {
-      word = line.slice(0, cnIdx).replace(/[\s.…·]+$/g, '').trim()
-      meaning = line.slice(cnIdx).trim()
-    } else if (cnIdx === 0) {
-      continue // 纯中文行（如说明文字）
-    } else if (allowNoChinese) {
-      word = line
-    } else {
-      continue
-    }
-    // 英文合法性：至少一个字母，允许空格/连字符/撇号（短语）
+
+  let s = text.replace(/\r?\n/g, ' ').replace(/\u3000/g, ' ')
+  s = s.replace(/p\s*\.\s*\d+/gi, ' ')          // 页码 p.4
+  s = s.replace(/\bunit[l1]?\s*\d*/gi, ' ')     // Unit1 / Unit l / Unitl（OCR 常把 1 识别成 l）
+  s = s.replace(/\s{2,}/g, ' ')
+
+  // 英文片段（可含多个单词，遇到中文即止） + 中文释义（到下一个英文前）
+  const re = /([*]?\s*[A-Za-z][A-Za-z'’.\-]*(?:\s+(?:[A-Za-z][A-Za-z'’.\-]*|\.{2,}|…))*)\s*((?:[（(][^（）()]{0,24}[）)])?[\u4e00-\u9fa5][^A-Za-z]*)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(s))) {
+    let word = m[1].replace(/^\*+\s*/, '').trim()
+    let meaning = m[2].trim()
+    // 清理尾部的空白/标点/残留数字
+    meaning = meaning.replace(/\s*p?\.?\s*\d+\s*$/i, '').replace(/[\s，,;；:：*·•]+$/g, '')
+    word = word.replace(/[\s.\-’']+$/g, '').replace(/\s+/g, ' ')
     if (!/[A-Za-z]/.test(word)) continue
-    if (/^unit\b/i.test(word)) continue
+    if (/^unit/i.test(word)) continue
     if (word.length > 40) continue
+    if (!meaning) continue
     const key = word.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
     out.push({ word, meaning })
+  }
+
+  // 兜底：允许无中文时，按行/空白抓纯英文词（仅在一条都没解析出时启用）
+  if (out.length === 0 && allowNoChinese) {
+    for (const raw of text.split(/\r?\n|[;；,，]/)) {
+      const w = raw.replace(/^\s*\*+\s*/, '').replace(/p\s*\.\s*\d+/gi, '').trim()
+      if (!/^[A-Za-z][A-Za-z'’.\- ]{0,38}$/.test(w)) continue
+      if (/^unit/i.test(w)) continue
+      const key = w.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ word: w, meaning: '' })
+    }
   }
   return out
 }
@@ -118,7 +136,17 @@ export default function WordImportPanel({ tree, defaultPartition, onClose, onImp
             <label className="checkbox"><input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} disabled={running} /> 下载发音音频</label>
             <label className="checkbox"><input type="checkbox" checked={allowNoChinese} onChange={(e) => setAllowNoChinese(e.target.checked)} disabled={running} /> 允许无中文释义</label>
           </div>
-          <p className="hint">识别到 <b>{rows.length}</b> 个单词。{rows.length > 0 && <span>示例：{rows.slice(0, 3).map((r) => r.word).join('、')}</span>}</p>
+          <p className="hint">识别到 <b>{rows.length}</b> 个单词。{rows.length > 0 && <span>示例：{rows.slice(0, 6).map((r) => r.word).join('、')}</span>}</p>
+          {rows.length > 0 && (
+            <div className="import-preview">
+              {rows.slice(0, 30).map((r, i) => (
+                <span className="import-chip" key={`${r.word}-${i}`} title={r.meaning}>
+                  <b>{r.word}</b>{r.meaning ? ` ${r.meaning.slice(0, 10)}` : ''}
+                </span>
+              ))}
+              {rows.length > 30 && <span className="import-chip more">…共 {rows.length} 个</span>}
+            </div>
+          )}
 
           {(running || progress.total > 0) && (
             <>

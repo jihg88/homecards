@@ -45,7 +45,7 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
     return (
       <div className="review">
         <div className="content-head"><span className="crumb">常规复习</span><div className="spacer" /><button className="btn" onClick={onExit}>返回</button></div>
-        <div className="empty">当前范围内没有到期任务。<br />先把卡片加入背诵牌组吧。</div>
+        <div className="empty">当前范围内没有需要学习的卡片。<br />先订阅分区或加入新卡吧。</div>
       </div>
     )
   }

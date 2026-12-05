@@ -54,8 +54,9 @@ export default function RichTextEditor({
     const el = ref.current
     if (!el) return
     el.focus()
+    // 末尾加一个零宽空格文本节点，让光标能从分母右侧退出来继续输入
     document.execCommand('insertHTML', false,
-      '<span class="frac"><span class="frac-num">分子</span><span class="frac-den">分母</span></span>')
+      '<span class="frac"><span class="frac-num">分子</span><span class="frac-den">分母</span></span>&#8203;')
     // 把"分子"选中，直接输入即可替换
     const nums = el.querySelectorAll('.frac-num')
     const target = nums[nums.length - 1] as HTMLElement | undefined

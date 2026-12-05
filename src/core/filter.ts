@@ -79,9 +79,10 @@ export function dueCards(cards: Card[], today: string): Card[] {
 }
 
 /** 分区行尾的今日任务数 = 该分区及子孙中收藏且到期的卡数 */
+/** 分区行尾的「待复习」数：只算学过（reps>0）且到期的卡，未学习的不计入 */
 export function dueCountForNode(cards: Card[], tree: Tree, nodeId: string, today: string): number {
   const ids = new Set(descendantsOf(tree, nodeId))
-  return cards.filter((c) => c.partition && ids.has(c.partition) && isDue(c, today)).length
+  return cards.filter((c) => c.partition && ids.has(c.partition) && c.inReview && c.sched.reps > 0 && c.sched.due <= today).length
 }
 
 export function favoriteCountForNode(cards: Card[], tree: Tree, nodeId: string): number {

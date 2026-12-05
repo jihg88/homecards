@@ -536,3 +536,9 @@ img { max-width: 100%; }
 .frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; margin: 0 .18em; line-height: 1.15; }
 .frac-num, .frac-den { display: block; padding: 0 .25em; min-width: 1.2em; }
 .frac-den { border-top: 1.5px solid currentColor; }
+
+/* 批量导入预览 */
+.import-preview { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; max-height: 120px; overflow-y: auto; }
+.import-chip { font-size: 12px; background: #f1f5f9; border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; color: #334155; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-chip b { color: #1d4ed8; }
+.import-chip.more { color: var(--muted); }
