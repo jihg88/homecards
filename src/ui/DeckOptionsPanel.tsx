@@ -17,6 +17,7 @@ interface Props {
   onSetTodayLimits: (nodeId: string, limits: { dailyNew?: number; dailyReview?: number }) => void
   onTogglePause: (nodeId: string) => void
   onToggleSubscribe: (nodeId: string, on: boolean) => void
+  onFillAudio?: (nodeId: string, repairAll: boolean) => void
   subEffective: boolean
 }
 
@@ -24,7 +25,7 @@ type Tab = 'preset' | 'deck' | 'today'
 
 export default function DeckOptionsPanel({
   node, tree, deckState, onClose, onSetPreset, onSavePreset, onSetDeckLimits,
-  onSetTodayLimits, onTogglePause, onToggleSubscribe, subEffective,
+  onSetTodayLimits, onTogglePause, onToggleSubscribe, onFillAudio, subEffective,
 }: Props) {
   const dialog = useDialog()
   const opt = useMemo(() => effectiveOption(deckState, tree, node.id), [deckState, tree, node.id])
@@ -99,6 +100,17 @@ export default function DeckOptionsPanel({
         </div>
 
         <div className="modal-body opt-body">
+          {onFillAudio && (
+            <section className="opt-card">
+              <h3>单词发音</h3>
+              <p className="hint" style={{ margin: '0 0 8px' }}>为本分区（含子分区）的「英语单词/短语」卡片联网获取发音并保存到本地，之后离线也能听，并随知识库一起同步。</p>
+              <div className="opt-actions">
+                <button className="btn sm" onClick={() => onFillAudio(node.id, false)}>🔊 补齐缺失发音</button>
+                <button className="btn sm" onClick={() => onFillAudio(node.id, true)}>🛠 修复全部发音</button>
+              </div>
+            </section>
+          )}
+
           {/* 每日上限 */}
           <section className="opt-card">
             <h3>每日上限</h3>

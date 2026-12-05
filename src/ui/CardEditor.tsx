@@ -28,6 +28,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
   const [activeField, setActiveField] = useState<string>('front')
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
+  const [info, setInfo] = useState('')
   const [sourceMode, setSourceMode] = useState<SourceMode | null>(null)
   const [tagText, setTagText] = useState((card.tags ?? []).join(' '))
   const [showAdvanced, setShowAdvanced] = useState(Boolean(card.transform))
@@ -47,12 +48,17 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
     const plain = (draft.front || '').replace(/<[^>]+>/g, ' ').trim()
     const m = plain.match(/[A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z][A-Za-z'’\-]*){0,3}/)
     if (!m) { setError('正面没有识别到英文单词'); return }
-    setUploading(true); setError('')
+    setUploading(true); setError(''); setInfo('')
     try {
       const r = await onLookupWord(m[0])
       if (!r) { setError(`没查到「${m[0]}」的词典结果`); return }
       setDraft((d) => {
         const phoneticHtml = r.phonetic ? `<p class="phonetic">/${r.phonetic.replace(/^\/|\/$/g, '')}/</p>` : ''
+        // 单词牌型：音标放在正面（英文下方）；其他类型放备注
+        if (noteType?.id === 'word') {
+          const front = /class="phonetic"/.test(d.front || '') ? d.front : `${d.front || ''}${phoneticHtml}`
+          return { ...d, front, transform: { ...(d.transform || {}), ...(r.audioPath ? { audio: r.audioPath } : {}) } }
+        }
         const hasPhon = /phonetic/.test(d.remark || '')
         return {
           ...d,
@@ -60,6 +66,10 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
           transform: { ...(d.transform || {}), ...(r.audioPath ? { audio: r.audioPath } : {}) },
         }
       })
+      setInfo(r.phonetic ? `已获取音标 ${r.phonetic.startsWith('/') ? r.phonetic : '/' + r.phonetic + '/'}，发音已保存到本地` : '发音已保存到本地（该词未取到音标）')
+      setError('')
+    } catch (e) {
+      setError(`查询失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setUploading(false)
     }
@@ -172,6 +182,11 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
         </label>
       </div>
 
+      {noteType?.word && (
+        <p className="hint" style={{ margin: '4px 0 0' }}>
+          单词牌型：正面填英文（可含音标），背面填中文释义。点下方「获取音标与发音」会自动联网查询音标并下载发音存到本地，离线也能听。
+        </p>
+      )}
       {fields.map((field) => (
         <div className="field" key={`${card.id}-${field}`}>
           <div className="field-label">
@@ -272,11 +287,16 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
           e.target.value = ''
         }} />
         <button className="btn" onClick={() => fileRef.current?.click()} disabled={uploading}>{uploading ? '处理中…' : '🖼 导入图片（可多张）'}</button>
-        {onLookupWord && <button className="btn" onClick={lookupAndAttach} disabled={uploading} title="从免费词典取音标与发音音频">🔍 查词典加发音</button>}
+        {onLookupWord && (
+          <button className="btn" onClick={lookupAndAttach} disabled={uploading} title="联网查询音标并下载发音音频保存到本地">
+            {uploading ? '查询中…' : noteType?.word ? '🔊 获取音标与发音' : '🔍 查词典加发音'}
+          </button>
+        )}
         <label className="checkbox"><input type="checkbox" checked={draft.favorite} onChange={(e) => setDraft({ ...draft, favorite: e.target.checked })} /> 加入收藏</label>
         <label className="checkbox"><input type="checkbox" checked={draft.inReview} onChange={(e) => setDraft({ ...draft, inReview: e.target.checked })} /> 加入背诵牌组</label>
         <div className="spacer" />
         {error && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</span>}
+        {!error && info && <span style={{ color: 'var(--primary)', fontSize: 12 }}>{info}</span>}
         <button className="btn" onClick={onCancel}>取消</button>
         {onSaveAndContinue && <button className="btn" onClick={saveAndContinue}>保存并继续制卡</button>}
         <button className="btn primary" onClick={save}>保存</button>

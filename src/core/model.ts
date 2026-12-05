@@ -124,6 +124,7 @@ export interface NoteType {
   name: string
   fields: string[]
   doodle?: boolean // 涂鸦挖空型：编辑时可为图片绘制遮挡层
+  word?: boolean   // 英语单词/短语：可自动查询音标与发音
 }
 
 export interface NoteTypes {

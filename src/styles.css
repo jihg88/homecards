@@ -531,3 +531,8 @@ img { max-width: 100%; }
   .math-palette { max-height: 40vh; overflow-y: auto; }
   .import-row select { width: 100%; }
 }
+
+/* 上下分式：分子在上、分母在下，可写任意内容（字母/中文/括号式子） */
+.frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; margin: 0 .18em; line-height: 1.15; }
+.frac-num, .frac-den { display: block; padding: 0 .25em; min-width: 1.2em; }
+.frac-den { border-top: 1.5px solid currentColor; }

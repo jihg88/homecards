@@ -20,6 +20,7 @@ export const DEFAULT_TREE: Tree = {
 export const DEFAULT_NOTE_TYPES: NoteTypes = {
   types: [
     { id: 'standard', name: '标准正反面', fields: ['front', 'back', 'remark'] },
+    { id: 'word', name: '英语单词/短语', fields: ['front', 'back', 'remark'], word: true },
     { id: 'front_only', name: '仅正面', fields: ['front', 'remark'] },
     { id: 'doodle', name: '涂鸦挖空', fields: ['front', 'back', 'remark'], doodle: true },
     { id: 'cloze', name: '文字挖空', fields: ['front', 'remark'] },

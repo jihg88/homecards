@@ -18,7 +18,7 @@ const MATH_GROUPS: { name: string; items: string[] }[] = [
   { name: '运算', items: ['×', '÷', '±', '≠', '≈', '≤', '≥', '∞', '√', 'π', '∑', '∫', '％', '‰'] },
   { name: '几何', items: ['∠', '△', '▲', '⊙', '⊥', '∥', '⌒', '□', '○', '°', '′', '″'] },
   { name: '角标', items: ['⁰', '¹', '²', '³', '⁴', '⁵', 'ⁿ', '₀', '₁', '₂', '₃', 'ₙ'] },
-  { name: '分数', items: ['½', '⅓', '⅔', '¼', '¾', '⁄'] },
+  { name: '分数', items: ['½', '⅓', '⅔', '¼', '¾'] },
   { name: '括号', items: ['（', '）', '【', '】', '［', '］', '〈', '〉'] },
 ]
 
@@ -29,11 +29,11 @@ export default function RichTextEditor({
   const [focused, setFocused] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
 
-  // 只在挂载时灌入初值，避免输入时光标跳动
+  // 挂载时灌入初值；未聚焦时跟随外部值（如查词典后自动补音标），聚焦时不打断输入
   useEffect(() => {
-    if (ref.current && ref.current.innerHTML !== value) ref.current.innerHTML = value
+    if (ref.current && !focused && ref.current.innerHTML !== value) ref.current.innerHTML = value
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [value])
 
   const emit = () => onChange(ref.current?.innerHTML || '')
 
@@ -46,6 +46,26 @@ export default function RichTextEditor({
   const insertText = (text: string) => {
     ref.current?.focus()
     document.execCommand('insertText', false, text)
+    emit()
+  }
+
+  /** 插入上下分式：分子/分母都可写任意内容（字母、中文、括号式子） */
+  const insertFraction = () => {
+    const el = ref.current
+    if (!el) return
+    el.focus()
+    document.execCommand('insertHTML', false,
+      '<span class="frac"><span class="frac-num">分子</span><span class="frac-den">分母</span></span>')
+    // 把"分子"选中，直接输入即可替换
+    const nums = el.querySelectorAll('.frac-num')
+    const target = nums[nums.length - 1] as HTMLElement | undefined
+    if (target) {
+      const range = document.createRange()
+      range.selectNodeContents(target)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      sel?.addRange(range)
+    }
     emit()
   }
 
@@ -95,6 +115,7 @@ export default function RichTextEditor({
           <div className="sep" />
           <button title="上标（如 x²）" onClick={() => exec('superscript')}>x²</button>
           <button title="下标（如 H₂O）" onClick={() => exec('subscript')}>x₂</button>
+          <button title="插入上下分式（分子分母可写字母/中文/括号式子）" onClick={insertFraction}>a⁄b 分式</button>
           {mathMode && (
             <button className={`math-btn ${paletteOpen ? 'on' : ''}`} title="数学符号" onClick={() => setPaletteOpen((v) => !v)}>∑ 符号</button>
           )}

@@ -111,7 +111,7 @@ export default function MemoryView({
 
       <div className="memory-tree">
         {rows.map(({ node, depth, stat }) => {
-          const hasChildren = rows.some((r) => r.node.parent === node.id)
+          const hasChildren = tree.nodes.some((n) => n.parent === node.id && subStates[n.id]?.effective)
           const paused = isDeckPaused(deckState, node.id)
           return (
             <div key={node.id} className={`memory-row ${stat.total === 0 ? 'faded' : ''}`} style={{ paddingLeft: 8 + depth * 20 }}>

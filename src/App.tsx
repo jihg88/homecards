@@ -733,7 +733,7 @@ export default function App() {
         const phonetic = dict?.phonetic ?? ''
         const meaning = r.meaning || dict?.meanings?.[0] || ''
         const card: Card = {
-          ...makeCard('standard', partitionId, deviceId),
+          ...makeCard('word', partitionId, deviceId),
           front: `<p><b>${escText(r.word)}</b></p>${phonetic ? `<p class="phonetic">${escText(phonetic)}</p>` : ''}`,
           back: `<p>${escText(meaning)}</p>`,
           transform: audioPath ? { audio: audioPath } : undefined,
@@ -750,6 +750,43 @@ export default function App() {
     }
     await reload(vaultPath)
     return { ok, skip, fail }
+  }
+
+  /** 批量补/修复单词发音：只处理单词牌型；repairAll=true 时连已有音频也重下 */
+  const fillWordAudio = async (nodeId: string, repairAll: boolean) => {
+    if (!vaultPath || !data) return
+    const pool = cardsInBranch(data.cards, data.tree, nodeId).filter((c) => c.type === 'word')
+    const targets = repairAll ? pool : pool.filter((c) => !c.transform?.audio)
+    if (targets.length === 0) {
+      notify(repairAll ? '该分区没有单词卡' : '该分区的单词卡都已有发音')
+      return
+    }
+    const ok = await dialog.confirm(
+      `将为 ${targets.length} 张单词卡${repairAll ? '重新' : ''}查询并保存发音，继续？`,
+      repairAll ? '修复全部发音' : '补齐发音',
+    )
+    if (!ok) return
+    notify(`开始处理 ${targets.length} 张，请稍候…`)
+    let done = 0, fail = 0
+    for (const c of targets) {
+      const plain = (c.front || '').replace(/<[^>]+>/g, ' ')
+      const m = plain.match(/[A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z][A-Za-z'’\-]*){0,3}/)
+      if (!m) { fail++; continue }
+      const r = await lookupForEditor(m[0])
+      if (!r?.audioPath) { fail++; continue }
+      const next: Card = {
+        ...c,
+        transform: { ...(c.transform || {}), audio: r.audioPath },
+        updated: new Date().toISOString(),
+        updatedBy: deviceId,
+      }
+      await storage.write(join(vaultPath, 'cards', `${c.id}.json`), JSON.stringify(next, null, 2))
+      done++
+      if (done % 5 === 0) notify(`发音处理中 ${done}/${targets.length}`)
+      await new Promise((res) => setTimeout(res, 100))
+    }
+    await reload(vaultPath)
+    notify(`发音处理完成：成功 ${done}，失败 ${fail}`)
   }
 
   const saveSettingsNow = async (s: Settings) => {
@@ -976,6 +1013,7 @@ export default function App() {
           onSetTodayLimits={doSetTodayLimits}
           onTogglePause={doTogglePause}
           onToggleSubscribe={doToggleSubscribe}
+          onFillAudio={fillWordAudio}
           subEffective={Boolean(subStates[optionsNode.id]?.effective)}
         />
       )}
