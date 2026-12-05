@@ -5,8 +5,12 @@
 
 import { Capacitor, registerPlugin } from '@capacitor/core'
 
+/** 当前是否运行在 Android APK 内（Electron / 浏览器预览均为 false） */
+export const IS_ANDROID = Capacitor.getPlatform() === 'android'
+
 interface VaultPlugin {
   selectVault(): Promise<{ path: string }>
+  openAppSettings(): Promise<void>
   getVaultPath(): Promise<{ path: string }>
   setVaultPath(o: { path: string }): Promise<void>
   list(o: { dir: string }): Promise<{ items: string[] }>
@@ -26,6 +30,7 @@ function install(): void {
   const V = registerPlugin<VaultPlugin>('Vault')
   window.homeCardsAPI = {
     selectVault: async () => (await V.selectVault()).path,
+    openAppSettings: async () => { await V.openAppSettings() },
     getVaultPath: async () => (await V.getVaultPath()).path,
     setVaultPath: async (path) => { await V.setVaultPath({ path }); return true },
     list: async (dir) => (await V.list({ dir })).items,

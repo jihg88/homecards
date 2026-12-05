@@ -5,6 +5,7 @@ import { cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
 import { buildQueue } from './core/studyQueue'
 import { applyRating } from './core/scheduling'
 import { getStorage, join } from './storage/VaultStorage'
+import { IS_ANDROID } from './storage/androidBridge'
 import {
   appendReview, deleteCard, loadAssetUrls, loadVault, loadReviewLogs,
   saveCard, saveSettings, saveTree, type VaultData,
@@ -67,6 +68,8 @@ export default function App() {
   const [reviewKey, setReviewKey] = useState(0)
   const [toast, setToast] = useState('')
   const [loading, setLoading] = useState(true)
+  const [permDenied, setPermDenied] = useState(false)
+  const [waitingSync, setWaitingSync] = useState(false)
   const [userId, setUserId] = useState('u-default')
   const [users, setUsers] = useState<UserInfo[]>([])
   const [userOpen, setUserOpen] = useState(false)
@@ -162,7 +165,32 @@ export default function App() {
     return { ...d, cards }
   }, [storage, userId])
 
+  // Android 启动：固定目录，不弹选择；空目录则进入「等待同步」，绝不自动写空库（避免与电脑端产生冲突副本）
+  const bootAndroid = useCallback(async () => {
+    setPermDenied(false)
+    try {
+      const p = await storage.selectVault()   // 创建 /storage/emulated/0/HomeCards/vault 并返回
+      if (!p) { setLoading(false); return }
+      setVaultPathState(p)
+      if (!(await storage.exists(join(p, 'tree.json')))) {
+        setWaitingSync(true)
+        setLoading(false)
+        return
+      }
+      const uidNow = await currentUser(storage, p)
+      setUserId(uidNow)
+      await reload(p, uidNow)
+      setWaitingSync(false)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg.includes('权限') || msg.includes('NEED_ALL_FILES_ACCESS')) setPermDenied(true)
+      else notify(`加载知识库失败：${msg}`)
+    }
+    setLoading(false)
+  }, [storage, reload, notify])
+
   useEffect(() => {
+    if (IS_ANDROID) { void bootAndroid(); return }
     ;(async () => {
       try {
         let p = await storage.getVaultPath()
@@ -179,7 +207,7 @@ export default function App() {
       }
       setLoading(false)
     })()
-  }, [storage, reload, notify])
+  }, [storage, reload, notify, bootAndroid])
 
   const setVault = async (p: string) => {
     await storage.setVaultPath(p)
@@ -924,6 +952,59 @@ export default function App() {
 
   if (loading) return <div className="loading">正在加载知识库…</div>
 
+  if (permDenied) {
+    return (
+      <div className="welcome">
+        <h1>需要「所有文件访问权限」</h1>
+        <p>HomeCards 要把知识库写到手机的公共目录（<code>/storage/emulated/0/HomeCards/vault</code>），
+          这样 Syncthing-Fork 才能同步。请先开启权限，再回来。</p>
+        <div className="welcome-actions">
+          <button className="btn primary" onClick={() => void window.homeCardsAPI?.openAppSettings?.()}>打开系统设置授权</button>
+          <button className="btn" onClick={() => { setLoading(true); void bootAndroid() }}>已授权，重新检测</button>
+        </div>
+        <p className="hint" style={{ marginTop: 24 }}>
+          设置路径：系统设置 → 应用 → HomeCards → 权限 → 所有文件访问权限 → 允许
+        </p>
+      </div>
+    )
+  }
+
+  if (waitingSync) {
+    return (
+      <div className="welcome">
+        <h1>等待电脑端同步</h1>
+        <p>手机知识库目录已经就绪：<br /><code>{vaultPath}</code></p>
+        <p>目录还是空的，正在等 Syncthing 把电脑上的卡片同步过来。<b>这里不会自动生成空库</b>，避免和电脑端冲突。</p>
+        <div className="welcome-actions">
+          <button className="btn primary" onClick={async () => {
+            if (!vaultPath) return
+            setLoading(true)
+            if (await storage.exists(join(vaultPath, 'tree.json'))) {
+              const uidNow = await currentUser(storage, vaultPath)
+              setUserId(uidNow)
+              await reload(vaultPath, uidNow)
+              setWaitingSync(false)
+            } else {
+              notify('还没同步到，请检查 Syncthing-Fork 是否已连接并接受共享')
+            }
+            setLoading(false)
+          }}>重新检查</button>
+          <button className="btn" onClick={async () => {
+            if (!vaultPath) return
+            setLoading(true)
+            await reload(vaultPath)   // 主动初始化一份空库（独立使用场景）
+            setWaitingSync(false)
+            setLoading(false)
+          }}>这台手机独立使用，创建空库</button>
+        </div>
+        <p className="hint" style={{ marginTop: 24 }}>
+          首次使用：Syncthing-Fork 里添加电脑设备 ID → 电脑网页接受 → 电脑共享「HomeCards 知识库」→
+          手机接受，路径选 <code>内部存储/HomeCards/vault</code>，等进度到 100% 再点「重新检查」。
+        </p>
+      </div>
+    )
+  }
+
   if (!vaultPath || !data) {
     return (
       <div className="welcome">
@@ -932,6 +1013,8 @@ export default function App() {
         <div className="welcome-actions">
           {storage.kind === 'browser' ? (
             <button className="btn primary" onClick={() => setVault('browser-vault')}>进入浏览器预览</button>
+          ) : IS_ANDROID ? (
+            <button className="btn primary" onClick={() => { setLoading(true); void bootAndroid() }}>使用手机固定目录 HomeCards/vault</button>
           ) : (
             <>
               <button className="btn primary" onClick={chooseVault}>选择文件夹作为知识库</button>
@@ -942,7 +1025,9 @@ export default function App() {
         <p className="hint" style={{ marginTop: 24 }}>
           {storage.kind === 'browser'
             ? '当前为浏览器预览模式：数据只存在本浏览器的 localStorage 中，「打开/切换知识库」是桌面版功能，预览里不可用。正式录题请用桌面版或 APK。'
-            : '数据只存在你选择的文件夹中，不会上传'}
+            : IS_ANDROID
+              ? '手机端固定使用 /storage/emulated/0/HomeCards/vault（文件管理器里的「内部存储/HomeCards/vault」），数据只在本机与你的同步设备之间传递。'
+              : '数据只存在你选择的文件夹中，不会上传'}
         </p>
       </div>
     )
@@ -965,8 +1050,16 @@ export default function App() {
         ) : (
           <>
             <span className="vault-path" title={vaultPath}>📁 {vaultPath}</span>
-            <button className="btn sm ghost" title="在资源管理器中打开" onClick={() => storage.openFolder(vaultPath)}>打开</button>
-            <button className="btn sm ghost" onClick={chooseVault}>切换知识库</button>
+            {IS_ANDROID ? (
+              <button className="btn sm ghost" title="复制 Syncthing-Fork 需要填的文件夹路径" onClick={async () => {
+                try { await navigator.clipboard.writeText(vaultPath); notify('已复制目录路径') } catch { notify(vaultPath) }
+              }}>复制路径</button>
+            ) : (
+              <>
+                <button className="btn sm ghost" title="在资源管理器中打开" onClick={() => storage.openFolder(vaultPath)}>打开</button>
+                <button className="btn sm ghost" onClick={chooseVault}>切换知识库</button>
+              </>
+            )}
           </>
         )}
         <div className="spacer" />

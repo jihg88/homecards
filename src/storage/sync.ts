@@ -17,6 +17,14 @@ export const DEFAULT_SYNC_CONFIG: SyncConfig = {
   folderId: 'homecards',
 }
 
+/** 家庭部署预设：主电脑（始终作为卡片源头的那台）的 Syncthing 设备 ID。
+ *  填入后，新手机在同步面板里可一键复制，不用再翻 syncthing-info.txt。
+ *  换电脑时改这里并重新构建即可；留空则隐藏该按钮。 */
+export const PRESET_PC_DEVICE_ID = '<PC-DEVICE-ID>'
+
+/** 家庭部署预设：共享文件夹的实际路径（手机端 Syncthing-Fork 接受共享时填这个） */
+export const PRESET_ANDROID_PATH = '/storage/emulated/0/HomeCards/vault'
+
 const KEY = 'hc:syncConfig'
 export function loadSyncConfig(): SyncConfig {
   try {

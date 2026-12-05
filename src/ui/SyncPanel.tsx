@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  DEFAULT_SYNC_CONFIG, loadSyncConfig, saveSyncConfig, syncStatus, triggerSync, type SyncConfig,
+  DEFAULT_SYNC_CONFIG, loadSyncConfig, saveSyncConfig, syncStatus, triggerSync,
+  PRESET_PC_DEVICE_ID, PRESET_ANDROID_PATH, type SyncConfig,
 } from '../storage/sync'
 
 interface Props {
   onClose: () => void
   onSynced?: () => void   // 同步后刷新数据
+}
+
+const copy = async (text: string) => {
+  try { await navigator.clipboard.writeText(text); return true } catch { return false }
 }
 
 export default function SyncPanel({ onClose, onSynced }: Props) {
@@ -41,6 +46,15 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
     } finally {
       setBusy(false)
     }
+  }
+
+  const copyPresetId = async () => {
+    const ok = await copy(PRESET_PC_DEVICE_ID)
+    setMsg(ok ? '电脑设备 ID 已复制，粘到 Syncthing-Fork 的「添加远程设备」' : '复制失败，请手动长按选择')
+  }
+  const copyPresetPath = async () => {
+    const ok = await copy(PRESET_ANDROID_PATH)
+    setMsg(ok ? '文件夹路径已复制，粘到 Syncthing-Fork 接受共享时的路径框' : '复制失败，请手动输入')
   }
 
   return (
@@ -107,12 +121,28 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
           <div className="sync-guide">
             <div className="field-label">初次连接步骤（家长做一次，孩子以后只点同步）</div>
             <ol>
-              <li>电脑运行项目里的「5-配置Syncthing.bat」，生成的 <code>syncthing-info.txt</code> 里有<b>电脑设备 ID</b> 和电脑的 API Key。</li>
-              <li>手机安装 <b>Syncthing-Fork</b> → 「设备」→ 添加远程设备 → 粘贴/扫码电脑设备 ID；电脑网页 <code>http://127.0.0.1:8384</code> 会弹出新设备 → 点接受。<b>这一步用的是设备 ID，不是 API Key。</b></li>
-              <li>电脑网页把「HomeCards 知识库」共享给手机；手机 Syncthing-Fork 会弹出「新文件夹」→ 点接受，路径填 <code>/storage/emulated/0/HomeCards/vault</code>（即内部存储根目录下的 HomeCards/vault，手机 App 也固定用这个目录）。文件夹 ID 保持 <code>homecards</code>。</li>
-              <li>各设备填<b>自己</b>的 API Key：电脑填上面那个；手机在 Syncthing-Fork 的「☰ → 设置 → Syncthing 选项 → Syncthing API key」点一下复制。服务地址两端都保持默认 <code>127.0.0.1:8384</code>。</li>
-              <li>两端都点「刷新状态」确认「已连接 1 台设备」，之后点「立即同步」即可。</li>
+              <li>手机装 <b>Syncthing-Fork</b> → 「设备」→ 添加远程设备 → 粘贴电脑设备 ID（下面有复制按钮）。
+                电脑网页 <code>http://127.0.0.1:8384</code> 弹出新设备 → 点接受。<b>这一步用设备 ID，不是 API Key。</b></li>
+              <li>电脑网页把「HomeCards 知识库」共享给手机；手机 Syncthing-Fork 弹「新文件夹」→ 接受。
+                <b>路径必须选</b> <code>{PRESET_ANDROID_PATH}</code>（文件管理器里显示为「内部存储/HomeCards/vault」），
+                <b>不要点弹窗里的「使用默认路径」</b>——那是电脑的 Windows 路径，手机上没有。文件夹 ID 保持 <code>homecards</code>。</li>
+              <li>等手机端同步到 100%（电脑 301 个文件全部到位），再打开 HomeCards App。App 检测到空目录会停在「等待电脑端同步」，
+                不会自己造空库。确认同步完点「重新检查」即可进入。</li>
+              <li>各设备填<b>自己</b>的 API Key：电脑填 <code><SYNCTHING-API-KEY></code>；
+                手机在 Syncthing-Fork「☰ → 设置 → Syncthing 选项 → Syncthing API key」复制。服务地址两端保持 <code>127.0.0.1:8384</code>。</li>
+              <li>点「刷新状态」确认「已连接 1 台设备」，之后点「立即同步」。</li>
             </ol>
+            {PRESET_PC_DEVICE_ID && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '6px 0 4px' }}>
+                <button className="btn sm" onClick={() => void copyPresetId()}>📋 复制电脑设备 ID</button>
+                <button className="btn sm" onClick={() => void copyPresetPath()}>📋 复制手机文件夹路径</button>
+              </div>
+            )}
+            {PRESET_PC_DEVICE_ID && (
+              <p className="hint" style={{ marginTop: 4 }}>
+                电脑设备 ID：<code style={{ wordBreak: 'break-all' }}>{PRESET_PC_DEVICE_ID}</code>
+              </p>
+            )}
             <p className="hint">首次配对后 Syncthing 会自动后台同步；App 里的按钮只是手动触发和看进度。<b>设备数量没有限制</b>——自己的手机、电脑、孩子手机，以后再加 NAS 或更多安卓设备都可以，每台都用同一套「加设备 ID + 共享文件夹」流程即可。跨 WiFi / 跨互联网也能同步（走中继时速度会慢些）。</p>
           </div>
           {msg && <p className="hint" style={{ color: 'var(--primary)' }}>{msg}</p>}

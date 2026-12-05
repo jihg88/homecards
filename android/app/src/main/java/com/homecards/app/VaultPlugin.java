@@ -1,7 +1,10 @@
 package com.homecards.app;
 
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.Settings;
 import android.util.Base64;
 
 import com.getcapacitor.JSObject;
@@ -77,6 +80,20 @@ public class VaultPlugin extends Plugin {
         JSObject o = new JSObject();
         o.put("path", r.getAbsolutePath());
         call.resolve(o);
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent i = new Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + getContext().getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("无法打开设置: " + e.getMessage());
+        }
     }
 
     @PluginMethod

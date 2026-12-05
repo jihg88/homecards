@@ -17,6 +17,7 @@ export interface VaultStorage {
 
 export interface HomeCardsAPI {
   selectVault(): Promise<string | null>
+  openAppSettings?: () => Promise<void>
   getVaultPath(): Promise<string | null>
   setVaultPath(path: string): Promise<boolean>
   list(dir: string): Promise<string[]>
