@@ -7,6 +7,10 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'https',
   },
+  android: {
+    // 允许页面(https://localhost)访问本机 Syncthing 的 http://127.0.0.1:8384
+    allowMixedContent: true,
+  },
 }
 
 export default config

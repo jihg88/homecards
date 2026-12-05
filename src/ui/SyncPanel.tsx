@@ -51,9 +51,10 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
         </div>
         <div className="modal-body">
           <p className="hint" style={{ marginTop: 0 }}>
-            采用 Syncthing 点对点同步，数据只在你的设备间直传，不经过任何云端。<b>点对点的前提是两端设备都开着且联网</b>——
-            比如手机想同步，电脑（或手机）上的 Syncthing 也要在线，它才能把改动传过去；电脑关机时手机端会等下次电脑上线再自动补上。
-            家长在电脑和手机上各配置一次配对后，孩子以后只需打开 App 点「立即同步」。
+            采用 Syncthing 点对点同步，数据只在你的设备间直传，不经过任何云端。<b>设备之间靠「设备 ID」配对，而不是下面的 API Key</b>——
+            API Key 只是让本 App 控制<i>这台设备自己</i>的 Syncthing（触发扫描、看进度），每台设备各不相同。
+            两台设备只要各自联网就能同步，<b>不在同一个 WiFi、跨互联网也能传</b>（Syncthing 走全球发现 + 中继）；
+            只是点对点没有云端暂存，对方关机时改动会排队，等它下次上线自动补上。
           </p>
           <div className="sync-status">
             <span className={`sync-dot ${status?.online ? 'on' : ''}`} />
@@ -62,9 +63,9 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
           </div>
           {status?.syncing && <div className="progress" style={{ margin: '10px 0' }}><div style={{ width: '45%' }} /></div>}
 
-          <div className="field-label" style={{ marginTop: 18 }}>Syncthing 连接设置（电脑和手机各填一次）</div>
+          <div className="field-label" style={{ marginTop: 18 }}>本机 Syncthing 连接设置（电脑和手机各填各的，不是共用一份）</div>
           <div className="editor-grid" style={{ marginBottom: 8 }}>
-            <label>服务地址
+            <label>服务地址（固定为本机，不要改）
               <input
                 value={cfg.host}
                 onChange={(e) => setCfg({ ...cfg, host: e.target.value })}
@@ -72,34 +73,39 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
                 style={{ padding: 7, border: '1px solid var(--border)', borderRadius: 6 }}
               />
             </label>
-            <label>API Key（在 Syncthing Web 界面 → 操作 → 显示 API 密钥 获取）
+            <label>本机的 API Key（Syncthing 网页 → 操作 → 显示 API 密钥）
               <input
                 type="password"
                 value={cfg.apiKey}
                 onChange={(e) => setCfg({ ...cfg, apiKey: e.target.value })}
-                placeholder="粘贴 API Key"
+                placeholder="粘贴这台设备自己的 API Key"
                 style={{ padding: 7, border: '1px solid var(--border)', borderRadius: 6 }}
               />
             </label>
-            <label>共享文件夹标签
+            <label>文件夹 ID（留空会自动识别）
               <input
                 value={cfg.folderId}
                 onChange={(e) => setCfg({ ...cfg, folderId: e.target.value })}
-                placeholder="default"
+                placeholder="homecards"
                 style={{ padding: 7, border: '1px solid var(--border)', borderRadius: 6 }}
               />
             </label>
           </div>
+          <p className="hint" style={{ marginTop: 0 }}>
+            <code>127.0.0.1</code> 是每台设备「自己访问自己」的回环地址：App 通过它控制本机 Syncthing，
+            不是设备间传数据的地址，所以不用改成局域网 IP，也不影响远程同步。真正的跨设备传输由 Syncthing 用设备 ID 自己完成。
+          </p>
 
           <div className="sync-guide">
-            <div className="field-label">懒人配置步骤（家长做一次，孩子以后只点同步）</div>
+            <div className="field-label">初次连接步骤（家长做一次，孩子以后只点同步）</div>
             <ol>
-              <li>电脑运行项目里的「5-配置Syncthing.bat」，自动生成配置并显示电脑的设备 ID / 二维码。</li>
-              <li>手机安装 <b>Syncthing-Fork</b> APK，打开后点「显示设备 ID」，让电脑扫码添加手机；手机端也扫码添加电脑。</li>
-              <li>电脑端把知识库文件夹共享给手机，手机端接受并选择同一目录（建议手机存到 <code>Android/data/.../vault</code> 或内部存储根目录）。</li>
-              <li>在下面填入两端 Syncthing 的 API Key（Web 界面 → 操作 → 显示 API 密钥），即可在本 App 点「立即同步」。</li>
+              <li>电脑运行项目里的「5-配置Syncthing.bat」，生成的 <code>syncthing-info.txt</code> 里有<b>电脑设备 ID</b> 和电脑的 API Key。</li>
+              <li>手机安装 <b>Syncthing-Fork</b> → 「设备」→ 添加远程设备 → 粘贴/扫码电脑设备 ID；电脑网页 <code>http://127.0.0.1:8384</code> 会弹出新设备 → 点接受。<b>这一步用的是设备 ID，不是 API Key。</b></li>
+              <li>电脑网页把「HomeCards 知识库」共享给手机；手机上接受共享，路径选 App 的知识库目录（建议内部存储根目录的 <code>vault</code>）。</li>
+              <li>各设备填<b>自己</b>的 API Key：电脑填上面那个；手机在 Syncthing-Fork 的「☰ → 设置 → Syncthing 选项 → Syncthing API key」点一下复制。服务地址两端都保持默认 <code>127.0.0.1:8384</code>。</li>
+              <li>两端都点「刷新状态」确认「已连接 1 台设备」，之后点「立即同步」即可。</li>
             </ol>
-            <p className="hint">首次配对后，以后 Syncthing 会自动后台同步；App 里的按钮用于手动触发和查看状态。<b>设备数量没有限制</b>——自己的手机、电脑、孩子手机，以后再加 NAS 或更多安卓设备都可以。未来接家庭 NAS 时，只需把 NAS 加为第三个设备，这套设置不用改。</p>
+            <p className="hint">首次配对后 Syncthing 会自动后台同步；App 里的按钮只是手动触发和看进度。<b>设备数量没有限制</b>——自己的手机、电脑、孩子手机，以后再加 NAS 或更多安卓设备都可以，每台都用同一套「加设备 ID + 共享文件夹」流程即可。跨 WiFi / 跨互联网也能同步（走中继时速度会慢些）。</p>
           </div>
           {msg && <p className="hint" style={{ color: 'var(--primary)' }}>{msg}</p>}
         </div>
