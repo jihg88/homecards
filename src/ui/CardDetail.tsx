@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Card, NoteType, ReviewLog } from '../core/model'
-import { resolveHtml } from '../storage/vault'
+import { resolveAudio, resolveHtml } from '../storage/vault'
 import { renderFace } from '../core/cardRender'
 import Lightbox from './Lightbox'
 
@@ -37,6 +37,12 @@ export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFa
         <div className="modal-head">
           <span>卡片详情</span>
           <div className="spacer" />
+          {resolveAudio(card.transform?.audio, assetUrls) && (
+            <button className="icon-btn" title="播放发音" onClick={() => {
+              const src = resolveAudio(card.transform?.audio, assetUrls)
+              if (src) new Audio(src).play().catch(() => {})
+            }}>🔊 发音</button>
+          )}
           <button className={`icon-btn ${card.favorite ? 'star' : ''}`} title="收藏" onClick={() => onToggleFavorite(card)}>
             {card.favorite ? '★ 已收藏' : '☆ 收藏'}
           </button>

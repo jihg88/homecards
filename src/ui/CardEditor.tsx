@@ -17,12 +17,13 @@ interface Props {
   onUploadImage: (file: File) => Promise<string>
   onAddChild?: (parentId: string | null) => Promise<void>
   onSaveAndContinue?: (card: Card) => Promise<void>  // 连续制卡：保存后清空正文、保留分区，停留页面
+  onLookupWord?: (word: string) => Promise<{ phonetic: string; audioPath: string | null } | null>
 }
 
 type Syntax = 'html' | 'md'
 interface SourceMode { field: string; syntax: Syntax }
 
-export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, onCancel, onUploadImage, onAddChild, onSaveAndContinue }: Props) {
+export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, onCancel, onUploadImage, onAddChild, onSaveAndContinue, onLookupWord }: Props) {
   const [draft, setDraft] = useState<Card>({ ...card, tags: card.tags ?? [] })
   const [activeField, setActiveField] = useState<string>('front')
   const [uploading, setUploading] = useState(false)
@@ -39,6 +40,30 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
   const fields: string[] = noteType?.fields ?? ['front', 'back', 'remark']
 
   const setField = (key: string, text: string) => setDraft((d) => ({ ...d, [key]: text }))
+
+  /** 查词典：取音标与发音，写入备注与 transform.audio */
+  const lookupAndAttach = async () => {
+    if (!onLookupWord) return
+    const plain = (draft.front || '').replace(/<[^>]+>/g, ' ').trim()
+    const m = plain.match(/[A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z][A-Za-z'’\-]*){0,3}/)
+    if (!m) { setError('正面没有识别到英文单词'); return }
+    setUploading(true); setError('')
+    try {
+      const r = await onLookupWord(m[0])
+      if (!r) { setError(`没查到「${m[0]}」的词典结果`); return }
+      setDraft((d) => {
+        const phoneticHtml = r.phonetic ? `<p class="phonetic">/${r.phonetic.replace(/^\/|\/$/g, '')}/</p>` : ''
+        const hasPhon = /phonetic/.test(d.remark || '')
+        return {
+          ...d,
+          remark: hasPhon ? d.remark : phoneticHtml + (d.remark || ''),
+          transform: { ...(d.transform || {}), ...(r.audioPath ? { audio: r.audioPath } : {}) },
+        }
+      })
+    } finally {
+      setUploading(false)
+    }
+  }
 
   const openSource = (field: string, syntax: Syntax) => setSourceMode({ field, syntax })
 
@@ -190,6 +215,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
                 : field === 'front' ? '在这里输入题目…' : ''
               }
               onInsertImage={() => fileRef.current?.click()}
+              onUploadImage={onUploadImage}
               clozeMode={noteType?.id === 'cloze' || noteType?.id === 'recite'}
             />
           )}
@@ -246,6 +272,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
           e.target.value = ''
         }} />
         <button className="btn" onClick={() => fileRef.current?.click()} disabled={uploading}>{uploading ? '处理中…' : '🖼 导入图片（可多张）'}</button>
+        {onLookupWord && <button className="btn" onClick={lookupAndAttach} disabled={uploading} title="从免费词典取音标与发音音频">🔍 查词典加发音</button>}
         <label className="checkbox"><input type="checkbox" checked={draft.favorite} onChange={(e) => setDraft({ ...draft, favorite: e.target.checked })} /> 加入收藏</label>
         <label className="checkbox"><input type="checkbox" checked={draft.inReview} onChange={(e) => setDraft({ ...draft, inReview: e.target.checked })} /> 加入背诵牌组</label>
         <div className="spacer" />

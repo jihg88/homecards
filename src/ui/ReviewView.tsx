@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Card, DeckOption, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
-import { resolveHtml } from '../storage/vault'
+import { resolveAudio, resolveHtml } from '../storage/vault'
 import { renderFace } from '../core/cardRender'
 import Lightbox from './Lightbox'
 
@@ -25,12 +25,20 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
   const [lightbox, setLightbox] = useState<string | null>(null)
   const card = queue[index]
 
+  // 单词卡：进入卡片自动播放发音；切卡时停止上一段
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const playAudio = () => {
+    const src = resolveAudio(card?.transform?.audio, assetUrls)
+    if (!src) return
+    audioRef.current?.pause()
+    const a = new Audio(src)
+    audioRef.current = a
+    a.play().catch(() => {})
+  }
   useEffect(() => {
-    const audio = card?.transform?.audio
-    if (audio) {
-      const a = new Audio(audio)
-      a.play().catch(() => {})
-    }
+    playAudio()
+    return () => { audioRef.current?.pause() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [card?.id])
 
   if (queue.length === 0) {
@@ -73,6 +81,9 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
         <span className="crumb">{memoryMode ? '记忆模式' : '常规复习'}</span>
         <span className="substat">{Math.min(index + 1, queue.length)} / {queue.length}</span>
         <div className="spacer" />
+        {resolveAudio(card.transform?.audio, assetUrls) && (
+          <button className="btn sm" title="重播发音" onClick={playAudio}>🔊 发音</button>
+        )}
         {onOpenDetail && <button className="btn sm" onClick={() => onOpenDetail(card)}>卡片详情</button>}
         <button className="btn sm" onClick={() => onEdit(card)}>编辑</button>
         <button className="btn" onClick={onExit}>结束</button>
@@ -88,6 +99,11 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
         }}
       >
         <div className="face" dangerouslySetInnerHTML={faceHtml('front')} />
+        {resolveAudio(card.transform?.audio, assetUrls) && (
+          <button className="audio-btn" title="重播发音" onClick={(e) => { e.stopPropagation(); playAudio() }}>
+            <span className="audio-icon">🔊</span> 播放发音
+          </button>
+        )}
         {/* 挖空/全文背诵只有正面：显示背面 = 原地揭示答案，不再另起一块 */}
         {showBack && !selfContained && (
           <>

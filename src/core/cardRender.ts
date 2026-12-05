@@ -24,23 +24,43 @@ function applyTextCloze(html: string, card: Card, revealed: boolean): string {
     )
   }
 
-  // 全文背诵：按句末标点分句，基于卡片 id 稳定随机遮挡约 45%，至少 1 句
-  const parts = html.split(/(?<=[。！？!?；;])/)
-  const hideFlags = parts.map((p, i) => Boolean(p.replace(/<[^>]+>/g, '').trim()) && (hashSeed(`${card.id}:${i}`) % 100) < 45)
-  if (hideFlags.every((h) => !h)) {
-    const first = parts.findIndex((p) => p.replace(/<[^>]+>/g, '').trim())
-    if (first >= 0) hideFlags[first] = true
-  }
-  return parts.map((part, i) => {
-    if (!hideFlags[i]) return part
-    return part.replace(/([^<>]+)/g, (seg) => {
-      if (!seg.trim()) return seg
-      const n = Math.max(2, Math.min(24, [...seg.trim()].length))
-      return revealed
-        ? `<span class="cloze-answer">${seg}</span>`
-        : `<span class="cloze-blank" style="min-width:${n}em"></span>`
-    })
+  // 全文背诵：按标点/换行分句；新学只留首句、其余全遮挡；复习随机遮挡约一半
+  if (revealed) return html // 揭示时保留原始排版与格式
+  const plain = html
+    .replace(/<\/p>|<\/div>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+
+  const segs = plain.split(/(?<=[，。！？；：、,.!?;:\n])/).filter((s) => s.length > 0)
+  if (segs.length <= 1) return `<div class="recite-body">${escapeText(plain)}</div>`
+
+  const isNew = card.sched.reps === 0
+  const seedBase = `${card.id}:${card.sched.lastReviewed ?? ''}`
+  // 找到第一个有实际内容的句子作为"首句"，始终显示
+  let firstIdx = segs.findIndex((s) => s.replace(/[，。！？；：、,.!?;:\s]/g, '').length > 0)
+  if (firstIdx < 0) firstIdx = 0
+
+  const out = segs.map((seg, i) => {
+    const nl = seg.endsWith('\n')
+    const body = nl ? seg.slice(0, -1) : seg
+    const m = body.match(/^(.*?)([，。！？；：、,.!?;:]*)$/s)
+    const core = (m?.[1] ?? body).trim()
+    const punct = m?.[2] ?? ''
+    if (!core) return escapeText(body) + (nl ? '<br>' : '')
+    // 首句永远可见
+    if (i === firstIdx) return escapeText(core) + escapeText(punct) + (nl ? '<br>' : '')
+    const hide = isNew ? true : (hashSeed(`${seedBase}:${i}`) % 100) < 50
+    if (!hide) return escapeText(core) + escapeText(punct) + (nl ? '<br>' : '')
+    const n = Math.max(2, Math.min(24, [...core].length))
+    return `<span class="cloze-blank" style="min-width:${n}em"></span>${escapeText(punct)}${nl ? '<br>' : ''}`
   }).join('')
+  return `<div class="recite-body">${out}</div>`
+}
+
+function escapeText(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 /** 涂鸦挖空：正面给图片叠遮罩层，背面恢复原图 */

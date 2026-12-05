@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('homeCardsAPI', {
   readBinary: (p) => ipcRenderer.invoke('hc:readBinary', p),
   writeBinary: (p, base64) => ipcRenderer.invoke('hc:writeBinary', p, base64),
   openFolder: (p) => ipcRenderer.invoke('hc:openFolder', p),
+  httpJson: (url) => ipcRenderer.invoke('hc:httpJson', url),
+  httpBinary: (url) => ipcRenderer.invoke('hc:httpBinary', url),
 })

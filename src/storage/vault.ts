@@ -166,17 +166,38 @@ export async function loadAssetUrls(storage: VaultStorage, root: string, cards: 
   for (const c of cards) {
     for (const p of c.images) paths.add(p)
     for (const p of Object.values(c.doodleMasks ?? {})) paths.add(p)
+    const audio = c.transform?.audio
+    if (audio && !/^https?:/i.test(audio)) paths.add(audio)
   }
   const out: Record<string, string> = {}
   for (const p of paths) {
     try {
       const b64 = await storage.readBinary(join(root, p))
-      out[p] = `data:image/webp;base64,${b64}`
+      out[p] = `${mimeOf(p)};base64,${b64}`
     } catch {
-      // 图片缺失时跳过
+      // 资源缺失时跳过
     }
   }
   return out
+}
+
+/** 按扩展名推断 data URL 的 MIME（图片/音频） */
+export function mimeOf(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase() ?? ''
+  if (ext === 'mp3') return 'data:audio/mpeg'
+  if (ext === 'ogg') return 'data:audio/ogg'
+  if (ext === 'wav') return 'data:audio/wav'
+  if (ext === 'm4a') return 'data:audio/mp4'
+  if (ext === 'png') return 'data:image/png'
+  if (ext === 'jpg' || ext === 'jpeg') return 'data:image/jpeg'
+  return 'data:image/webp'
+}
+
+/** 音频资源解析：本地资产转 data URL，远程 URL 原样返回 */
+export function resolveAudio(audio: string | undefined, assetUrls: Record<string, string>): string | null {
+  if (!audio) return null
+  if (/^https?:/i.test(audio)) return audio
+  return assetUrls[audio] ?? null
 }
 
 export function resolveHtml(html: string, assetUrls: Record<string, string>): string {

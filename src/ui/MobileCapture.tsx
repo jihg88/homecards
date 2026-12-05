@@ -4,6 +4,7 @@ import ImageCropper from './ImageCropper'
 import Lightbox from './Lightbox'
 import PartitionPicker from './PartitionPicker'
 import DoodlePad from './DoodlePad'
+import RichTextEditor from './RichTextEditor'
 
 interface Props {
   tree: Tree
@@ -17,6 +18,8 @@ interface Props {
     doodleMasks?: Record<string, string>   // 图片占位符 __IMG0__ -> 涂鸦遮罩 dataUrl
   }) => Promise<number>
   onAddChild?: (parentId: string | null) => Promise<void>
+  onUploadImage?: (file: File) => Promise<string>
+  onOpenImport?: () => void
   onSwitchEditor: (draft: {
     type: string; frontHtml: string; backHtml: string; partition: string | null
     images: { dataUrl: string; side: 'front' | 'back' }[]
@@ -27,7 +30,7 @@ interface Props {
 
 type Side = 'front' | 'back'
 
-export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, onAddChild, onSwitchEditor, onCancel }: Props) {
+export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, onAddChild, onSwitchEditor, onCancel, onUploadImage, onOpenImport }: Props) {
   const [type, setType] = useState('standard')
   const [partition, setPartition] = useState<string>(lastPartition ?? '')
   const [frontText, setFrontText] = useState('')
@@ -37,6 +40,7 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
   const [cropping, setCropping] = useState<{ side: Side; src: string } | null>(null)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [resetKey, setResetKey] = useState(0)
   const [doodleTarget, setDoodleTarget] = useState<string | null>(null)  // __IMG0__ / __IMG1__
   const [doodleMasks, setDoodleMasks] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -70,30 +74,11 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
   const fieldsOf = noteType?.fields ?? ['front', 'back', 'remark']
   const visibleFields: Side[] = (['front', 'back'] as Side[]).filter((f) => fieldsOf.includes(f))
   const fieldLabel = (side: Side) => (side === 'front' ? '正面（题目）' : '背面（答案）')
-  const areaRef = useRef<Record<Side, HTMLTextAreaElement | null>>({ front: null, back: null })
-
-  /** 用选中的文字包裹 {{ }}；没选中就插入一个占位 */
-  const wrapCloze = (side: Side) => {
-    const el = areaRef.current[side]
-    const text = side === 'front' ? frontText : backText
-    const setter = side === 'front' ? setFrontText : setBackText
-    if (!el) { setter(`${text}{{关键词}}`); return }
-    const start = el.selectionStart ?? text.length
-    const end = el.selectionEnd ?? text.length
-    const selected = text.slice(start, end) || '关键词'
-    const next = `${text.slice(0, start)}{{${selected}}}${text.slice(end)}`
-    setter(next)
-    requestAnimationFrame(() => {
-      el.focus()
-      const caret = start + selected.length + 4
-      el.setSelectionRange(caret, caret)
-    })
-  }
 
   const buildDraft = () => {
     const images: { dataUrl: string; side: Side }[] = []
-    let frontHtml = frontText.trim() ? `<p>${escapeHtml(frontText.trim())}</p>` : ''
-    let backHtml = backText.trim() ? `<p>${escapeHtml(backText.trim())}</p>` : ''
+    let frontHtml = toHtml(frontText)
+    let backHtml = toHtml(backText)
     if (frontImg) {
       frontHtml += `<p><img src="__IMG0__" style="max-width:100%"></p>`
       images.push({ dataUrl: frontImg, side: 'front' })
@@ -124,6 +109,7 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
       setFrontImg(null)
       setBackImg(null)
       setDoodleMasks({})
+      setResetKey((k) => k + 1)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -138,6 +124,7 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
         <span className="substat">拍照 → 裁剪 → 预览 → 保存，可连续录入</span>
         <div className="spacer" />
         <button className="btn sm" onClick={() => onSwitchEditor(buildDraft())}>完整编辑</button>
+        {onOpenImport && <button className="btn sm" onClick={onOpenImport}>📥 批量导入单词</button>}
         <button className="btn" onClick={onCancel}>返回</button>
       </div>
 
@@ -175,7 +162,6 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
             <div className="field-label">
               {fieldLabel(side)}
               <button className="btn sm" onClick={() => inputs.current[side]?.click()}>📷 拍照 / 上传</button>
-              {type === 'cloze' && side === 'front' && <button className="btn sm" onClick={() => wrapCloze(side)}>挖空选中</button>}
               <input
                 ref={(el) => { inputs.current[side] = el }}
                 type="file"
@@ -185,12 +171,15 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
                 onChange={(e) => pickFile(e.target.files?.[0], side)}
               />
             </div>
-            <textarea
-              ref={(el) => { areaRef.current[side] = el }}
+            <RichTextEditor
+              key={`${side}-${resetKey}`}
               value={side === 'front' ? frontText : backText}
-              onChange={(e) => side === 'front' ? setFrontText(e.target.value) : setBackText(e.target.value)}
+              onChange={(html) => side === 'front' ? setFrontText(html) : setBackText(html)}
               placeholder={side === 'front' ? '题目文字（可选）' : '答案文字（可选）'}
-              style={{ width: '100%', minHeight: 70, padding: 10, border: '1px solid var(--border)', borderRadius: 7, marginBottom: 8 }}
+              clozeMode={type === 'cloze' || type === 'recite'}
+              toolbarOnFocus
+              onUploadImage={onUploadImage}
+              onInsertImage={() => inputs.current[side]?.click()}
             />
             {(side === 'front' ? frontImg : backImg) ? (
               <div>
@@ -247,4 +236,11 @@ function partitionName(tree: { nodes: { id: string; name: string }[] }, id: stri
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** 富文本编辑器输出本身就是 HTML；纯文本时包一层段落 */
+function toHtml(s: string): string {
+  const t = s.trim()
+  if (!t) return ''
+  return /<[a-z][^>]*>/i.test(t) ? t : `<p>${escapeHtml(t)}</p>`
 }

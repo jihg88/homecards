@@ -102,6 +102,40 @@ app.whenReady().then(() => {
     if (p && fs.existsSync(p)) await shell.openPath(p)
   })
 
+  // 主进程抓取网络资源：带浏览器 UA，绕开渲染层 CORS/UA 拦截（词典、发音音频）
+  const httpGet = (url) => new Promise((resolve, reject) => {
+    try {
+      const u = new URL(url)
+      const mod = u.protocol === 'http:' ? require('http') : require('https')
+      const req = mod.get(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36', 'Accept': '*/*' },
+      }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume()
+          resolve(httpGet(new URL(res.headers.location, u).toString()))
+          return
+        }
+        const chunks = []
+        res.on('data', (c) => chunks.push(c))
+        res.on('end', () => resolve({ status: res.statusCode, buffer: Buffer.concat(chunks) }))
+      })
+      req.on('error', reject)
+      req.setTimeout(15000, () => { req.destroy(new Error('请求超时')) })
+    } catch (e) { reject(e) }
+  })
+
+  ipcMain.handle('hc:httpJson', async (_event, url) => {
+    const r = await httpGet(url)
+    if (r.status < 200 || r.status >= 300) throw new Error(`HTTP ${r.status}`)
+    return r.buffer.toString('utf8')
+  })
+
+  ipcMain.handle('hc:httpBinary', async (_event, url) => {
+    const r = await httpGet(url)
+    if (r.status < 200 || r.status >= 300) throw new Error(`HTTP ${r.status}`)
+    return r.buffer.toString('base64')
+  })
+
   createWindow()
 
   app.on('activate', () => {

@@ -505,3 +505,29 @@ img { max-width: 100%; }
   .tree-row { min-height: 44px; }
   .sub-btn svg { width: 18px; height: 18px; }
 }
+
+/* ========== 制卡增强：富文本占位、数学符号、单词发音、批量导入 ========== */
+.rt-body:empty::before { content: attr(data-placeholder); color: #9ca3af; pointer-events: none; }
+.rt-body { min-height: 64px; }
+.math-btn.on { background: #e0e7ff; color: #4338ca; }
+.math-palette { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px; border: 1px solid var(--border); border-top: none; background: #f8fafc; }
+.math-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.math-name { font-size: 11px; color: var(--muted); margin-right: 2px; }
+.math-key { min-width: 30px; height: 30px; border: 1px solid var(--border); background: #fff; border-radius: 6px; font-size: 15px; cursor: pointer; }
+.math-key:hover { border-color: var(--primary); background: var(--primary-light); }
+.math-close { margin-left: auto; border: none; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+
+.phonetic { color: #64748b; font-size: 0.92em; margin: 2px 0 0; }
+.audio-btn { margin: 14px auto 0; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; border-radius: 999px; padding: 7px 16px; font-size: 14px; cursor: pointer; }
+.audio-btn:hover { background: #dbeafe; }
+.audio-icon { font-size: 16px; }
+
+.import-area { width: 100%; min-height: 180px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 1.6; resize: vertical; }
+.import-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.import-row select { padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; min-width: 160px; }
+
+@media (max-width: 720px) {
+  .math-key { min-width: 36px; height: 36px; font-size: 17px; }
+  .math-palette { max-height: 40vh; overflow-y: auto; }
+  .import-row select { width: 100%; }
+}

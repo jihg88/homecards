@@ -30,6 +30,8 @@ import {
   computeSubStates, effectiveOption, isDeckPaused, savePreset, setDeckLimits, setTodayLimits, bumpDaily,
 } from './storage/decks'
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
+import WordImportPanel, { type WordRow } from './ui/WordImportPanel'
+import { fetchAudioBase64, lookupWord } from './storage/dictionary'
 import {
   addUser, currentUser, listUsers, removeUser, renameUser, switchUser,
 } from './storage/users'
@@ -70,6 +72,7 @@ export default function App() {
   })
   const [syncOpen, setSyncOpen] = useState(false)
   const [optionsNode, setOptionsNode] = useState<TreeNode | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
   const [studyNode, setStudyNode] = useState<string | null>(null)
   const viewStack = useRef<View[]>([])
 
@@ -331,9 +334,21 @@ export default function App() {
     return { ...card, doodleMasks: masks }
   }
 
+  /** 收集 HTML 里引用的 assets 图片，确保粘贴/插入的图片也会被登记（同步与加载资源需要） */
+  const collectImages = (card: Card): Card => {
+    const found = new Set(card.images ?? [])
+    const scan = (html: string) => {
+      const re = /src="(assets\/[^"]+)"/g
+      let m: RegExpExecArray | null
+      while ((m = re.exec(html))) found.add(m[1])
+    }
+    scan(card.front || ''); scan(card.back || ''); scan(card.remark || '')
+    return { ...card, images: [...found] }
+  }
+
   const persistCard = async (card: Card): Promise<Card> => {
     if (!vaultPath || !data) return card
-    const nextCard = await persistDoodleMasks(card)
+    const nextCard = await persistDoodleMasks(collectImages(card))
     const follow = data.settings.favoriteSyncsReview && nextCard.favorite && !nextCard.inReview
     const saved = follow ? { ...nextCard, inReview: true } : nextCard
     await saveCard(storage, vaultPath, saved, deviceId, userId)
@@ -559,11 +574,11 @@ export default function App() {
   }) => {
     if (!vaultPath || !data) return 0
     const { frontHtml, backHtml, imagePaths, doodleMasks } = await persistMobileAssets(draft)
-    const card: Card = {
+    const card: Card = collectImages({
       ...makeCard(draft.type ?? 'standard', draft.partition, deviceId),
       front: frontHtml, back: backHtml, remark: '', images: imagePaths, doodleMasks,
       favorite: draft.favorite, inReview: draft.inReview,
-    }
+    })
     await saveCard(storage, vaultPath, card, deviceId, userId)
     await reload(vaultPath)
     const count = card.partition
@@ -662,6 +677,79 @@ export default function App() {
     await reload(vaultPath)
     setDetailCard((prev) => (prev?.id === card.id ? { ...prev, inReview: next } : prev))
     notify(next ? '已加入背诵（单独标记）' : '已取消背诵（单独标记）')
+  }
+
+  /** 单个单词查词典：返回音标并落盘发音音频 */
+  const lookupForEditor = async (word: string): Promise<{ phonetic: string; audioPath: string | null } | null> => {
+    if (!vaultPath) return null
+    const dict = await lookupWord(word)
+    if (!dict) return null
+    let audioPath: string | null = null
+    if (dict.audioUrl) {
+      const b64 = await fetchAudioBase64(dict.audioUrl)
+      if (b64) {
+        const p = `assets/audio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.mp3`
+        await storage.writeBinary(join(vaultPath, p), b64)
+        setAssetUrls((prev) => ({ ...prev, [p]: `data:audio/mpeg;base64,${b64}` }))
+        audioPath = p
+      } else {
+        audioPath = dict.audioUrl
+      }
+    }
+    return { phonetic: dict.phonetic, audioPath }
+  }
+
+  /** 批量导入单词：查词典取音标/发音，直接写卡片文件，最后统一刷新 */
+  const importWords = async (
+    rows: WordRow[], partitionId: string | null, opts: { audio: boolean },
+    progress: (done: number, total: number, msg: string) => void,
+    shouldStop: () => boolean,
+  ) => {
+    if (!vaultPath || !data) throw new Error('知识库未加载')
+    const strip = (h: string) => h.replace(/<[^>]+>/g, '').trim().toLowerCase()
+    const existing = new Set(data.cards.map((c) => strip(c.front)))
+    let ok = 0, skip = 0, fail = 0
+    for (let i = 0; i < rows.length; i++) {
+      if (shouldStop()) break
+      const r = rows[i]
+      if (existing.has(r.word.toLowerCase())) {
+        skip++; progress(i + 1, rows.length, `跳过重复：${r.word}`)
+        continue
+      }
+      try {
+        const dict = await lookupWord(r.word)
+        let audioPath: string | undefined
+        if (opts.audio && dict?.audioUrl) {
+          const b64 = await fetchAudioBase64(dict.audioUrl)
+          if (b64) {
+            const p = `assets/audio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.mp3`
+            await storage.writeBinary(join(vaultPath, p), b64)
+            setAssetUrls((prev) => ({ ...prev, [p]: `data:audio/mpeg;base64,${b64}` }))
+            audioPath = p
+          } else {
+            audioPath = dict.audioUrl
+          }
+        }
+        const phonetic = dict?.phonetic ?? ''
+        const meaning = r.meaning || dict?.meanings?.[0] || ''
+        const card: Card = {
+          ...makeCard('standard', partitionId, deviceId),
+          front: `<p><b>${escText(r.word)}</b></p>${phonetic ? `<p class="phonetic">${escText(phonetic)}</p>` : ''}`,
+          back: `<p>${escText(meaning)}</p>`,
+          transform: audioPath ? { audio: audioPath } : undefined,
+        }
+        await storage.write(join(vaultPath, 'cards', `${card.id}.json`), JSON.stringify(card, null, 2))
+        existing.add(r.word.toLowerCase())
+        ok++
+        progress(i + 1, rows.length, r.word)
+      } catch {
+        fail++
+        progress(i + 1, rows.length, `失败：${r.word}`)
+      }
+      await new Promise((res) => setTimeout(res, 100))
+    }
+    await reload(vaultPath)
+    return { ok, skip, fail }
   }
 
   const saveSettingsNow = async (s: Settings) => {
@@ -808,6 +896,7 @@ export default function App() {
               onCancel={() => { setEditingCard(null); goBack() }}
               onUploadImage={uploadImage}
               onAddChild={addChild}
+              onLookupWord={lookupForEditor}
             />
           )}
           {view === 'review' && (
@@ -834,6 +923,8 @@ export default function App() {
               onSave={saveMobileCard}
               onAddChild={addChild}
               onSwitchEditor={switchMobileToEditor}
+              onUploadImage={uploadImage}
+              onOpenImport={() => setImportOpen(true)}
               onCancel={goBack}
             />
           )}
@@ -863,6 +954,14 @@ export default function App() {
           onRename={doRenameUser}
           onDelete={doRemoveUser}
           onClose={() => setUserOpen(false)}
+        />
+      )}
+      {importOpen && data && (
+        <WordImportPanel
+          tree={data.tree}
+          defaultPartition={selectedNode}
+          onClose={() => setImportOpen(false)}
+          onImport={importWords}
         />
       )}
       {optionsNode && data && (
@@ -913,4 +1012,8 @@ export default function App() {
       {toast && <div className="toast">{toast}</div>}
     </div>
   )
+}
+
+function escText(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }

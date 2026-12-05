@@ -28,6 +28,8 @@ export interface HomeCardsAPI {
   readBinary(path: string): Promise<string>
   writeBinary(path: string, base64: string): Promise<void>
   openFolder(path: string): Promise<void>
+  httpJson?(url: string): Promise<string>
+  httpBinary?(url: string): Promise<string>
 }
 
 declare global {
