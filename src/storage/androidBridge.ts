@@ -21,6 +21,7 @@ interface VaultPlugin {
   remove(o: { path: string }): Promise<void>
   readBinary(o: { path: string }): Promise<{ value: string }>
   writeBinary(o: { path: string; base64: string }): Promise<void>
+  readMany(o: { paths: string[] }): Promise<{ files: Record<string, string> }>
   openFolder(o: { path: string }): Promise<void>
 }
 
@@ -41,6 +42,7 @@ function install(): void {
     remove: async (path) => { await V.remove({ path }) },
     readBinary: async (path) => (await V.readBinary({ path })).value,
     writeBinary: async (path, base64) => { await V.writeBinary({ path, base64 }) },
+    readMany: async (paths) => (await V.readMany({ paths })).files,
     openFolder: async (path) => { await V.openFolder({ path }) },
   }
 }

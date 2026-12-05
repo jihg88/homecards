@@ -93,6 +93,15 @@ app.whenReady().then(() => {
 
   ipcMain.handle('hc:readBinary', async (_event, p) => fs.readFileSync(p).toString('base64'))
 
+  // 批量读文本：卡片目录一次 IPC 取回，避免几百次往返
+  ipcMain.handle('hc:readMany', async (_event, paths) => {
+    const out = {}
+    for (const p of paths || []) {
+      try { out[p] = fs.readFileSync(p, 'utf8') } catch { /* 缺失跳过 */ }
+    }
+    return out
+  })
+
   ipcMain.handle('hc:writeBinary', async (_event, p, base64) => {
     fs.mkdirSync(path.dirname(p), { recursive: true })
     fs.writeFileSync(p, Buffer.from(base64, 'base64'))

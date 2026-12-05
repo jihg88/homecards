@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Card, Tree } from '../core/model'
 import { isDue, partitionChain } from '../core/filter'
 import { todayStr } from '../core/model'
@@ -30,10 +30,20 @@ interface Props {
   onBatchDelete: (cards: Card[]) => void
 }
 
+/**
+ * 富文本转纯文本。列表每次重渲染都要跑一遍，手机上 innerHTML 解析不便宜，
+ * 这里按原串缓存结果（同一张卡的正反面在列表里反复渲染时直接命中）。
+ */
+const stripCache = new Map<string, string>()
 function stripHtml(html: string): string {
+  const hit = stripCache.get(html)
+  if (hit !== undefined) return hit
   const d = document.createElement('div')
   d.innerHTML = html
-  return (d.textContent || '').replace(/\s+/g, ' ').trim()
+  const out = (d.textContent || '').replace(/\s+/g, ' ').trim()
+  if (stripCache.size > 3000) stripCache.clear()
+  stripCache.set(html, out)
+  return out
 }
 
 /** 内联 SVG 图标：部分手机 WebView 首次加载时 emoji 会显示为空白，改用矢量图更稳 */
@@ -87,12 +97,18 @@ export default function CardList({
   const [dragId, setDragId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const today = todayStr()
-  const dueCount = cards.filter((c) => c.sched.reps > 0 && isDue(c, today)).length
+  const dueCount = useMemo(
+    () => cards.filter((c) => c.sched.reps > 0 && isDue(c, today)).length,
+    [cards, today],
+  )
   const canDrag = sortMode === 'manual' && !batch && Boolean(onReorder)
   const q = search.trim().toLowerCase()
-  const shownCards = q
-    ? cards.filter((c) => [c.front, c.back, c.remark, (c.tags ?? []).join(' ')].some((x) => stripHtml(x || '').toLowerCase().includes(q)))
-    : cards
+  const shownCards = useMemo(
+    () => (q
+      ? cards.filter((c) => [c.front, c.back, c.remark, (c.tags ?? []).join(' ')].some((x) => stripHtml(x || '').toLowerCase().includes(q)))
+      : cards),
+    [cards, q],
+  )
 
   const toggleCheck = (id: string) => {
     setChecked((prev) => {
@@ -222,7 +238,7 @@ export default function CardList({
                   onClick={(e) => { e.stopPropagation(); onToggleReview(card) }}
                 ><ReviewIcon on={card.inReview} /></button>
                 <div className="card-body">
-                  {thumb && <img className="card-thumb" src={thumb} alt="" />}
+                  {thumb && <img className="card-thumb" src={thumb} alt="" loading="lazy" decoding="async" />}
                   <div className="card-main">
                     <div className="card-preview">{stripHtml(card.front) || '（空白卡片）'}</div>
                     <div className="card-meta">

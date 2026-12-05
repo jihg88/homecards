@@ -58,6 +58,10 @@ const SAMPLE_CARDS: Card[] = [
 ]
 
 export async function ensureVault(storage: VaultStorage, root: string): Promise<void> {
+  // 快路径：初始化完成后每次加载都省掉 8 次 exists 桥接往返（手机上每条往返都是百毫秒级开销）
+  if (await storage.exists(join(root, 'initialized.flag'))) {
+    if (await storage.exists(join(root, 'tree.json'))) return
+  }
   if (!(await storage.exists(join(root, 'tree.json')))) {
     await storage.write(join(root, 'tree.json'), JSON.stringify(DEFAULT_TREE, null, 2))
   }
@@ -108,11 +112,18 @@ export async function loadVault(storage: VaultStorage, root: string, userId = 'u
     ],
   }
   const names = await storage.list(join(root, 'cards'))
-  const cards = await Promise.all(
-    names
-      .filter((n) => n.endsWith('.json'))
-      .map(async (n) => JSON.parse(await storage.read(join(root, 'cards', n))) as Card),
-  )
+  const paths = names.filter((n) => n.endsWith('.json')).map((n) => join(root, 'cards', n))
+  // 整目录批量读：手机桥接按文件往返，300 多张卡逐个读要好几秒
+  const raw = storage.readMany
+    ? await storage.readMany(paths)
+    : Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await storage.read(p)] as const)))
+  const cards = paths
+    .map((p) => {
+      const text = raw[p]
+      if (text == null) return null
+      try { return JSON.parse(text) as Card } catch { return null }
+    })
+    .filter((c): c is Card => Boolean(c))
   // 旧数据迁移：无 inReview 字段时按原 favorite 推断；无 tags 时补空数组；旧牌型映射
   const compat = cards.map((c) => ({
     ...c,
@@ -162,6 +173,20 @@ export async function appendReview(storage: VaultStorage, root: string, deviceId
   await appendUserReview(storage, root, userId, deviceId, log)
 }
 
+/**
+ * 资源（图片/音频）data URL 缓存。
+ * 手机上每读一个二进制都要走一次 JSBridge + base64 编码，全库资源重读一次就是好几秒；
+ * 资源文件名带时间戳+随机串、写完即不变，因此按 路径 缓存是安全的。
+ */
+const assetCache = new Map<string, string>()
+
+/** 清空缓存：资源被覆盖写（极少见）或切换知识库时调用 */
+export function clearAssetCache(root?: string): void {
+  if (!root) { assetCache.clear(); return }
+  const prefix = `${root}|`
+  for (const k of [...assetCache.keys()]) if (k.startsWith(prefix)) assetCache.delete(k)
+}
+
 export async function loadAssetUrls(storage: VaultStorage, root: string, cards: Card[]): Promise<Record<string, string>> {
   const paths = new Set<string>()
   for (const c of cards) {
@@ -171,14 +196,23 @@ export async function loadAssetUrls(storage: VaultStorage, root: string, cards: 
     if (audio && !/^https?:/i.test(audio)) paths.add(audio)
   }
   const out: Record<string, string> = {}
+  const todo: string[] = []
   for (const p of paths) {
+    const hit = assetCache.get(`${root}|${p}`)
+    if (hit) out[p] = hit
+    else todo.push(p)
+  }
+  // 首次加载才有真实 IO：并发读，别再一个一个排队
+  await Promise.all(todo.map(async (p) => {
     try {
       const b64 = await storage.readBinary(join(root, p))
-      out[p] = `${mimeOf(p)};base64,${b64}`
+      const url = `${mimeOf(p)};base64,${b64}`
+      assetCache.set(`${root}|${p}`, url)
+      out[p] = url
     } catch {
       // 资源缺失时跳过
     }
-  }
+  }))
   return out
 }
 

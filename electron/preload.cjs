@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('homeCardsAPI', {
   exists: (p) => ipcRenderer.invoke('hc:exists', p),
   remove: (p) => ipcRenderer.invoke('hc:remove', p),
   readBinary: (p) => ipcRenderer.invoke('hc:readBinary', p),
+  readMany: (paths) => ipcRenderer.invoke('hc:readMany', paths),
   writeBinary: (p, base64) => ipcRenderer.invoke('hc:writeBinary', p, base64),
   openFolder: (p) => ipcRenderer.invoke('hc:openFolder', p),
   httpJson: (url) => ipcRenderer.invoke('hc:httpJson', url),

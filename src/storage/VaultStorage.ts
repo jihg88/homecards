@@ -9,6 +9,8 @@ export interface VaultStorage {
   remove(path: string): Promise<void>
   readBinary(path: string): Promise<string> // base64
   writeBinary(path: string, base64: string): Promise<void>
+  /** 批量读文本：手机上一次桥接往返读一个文件太慢，卡片目录可整批读回（缺失的键直接不出现在结果里） */
+  readMany?(paths: string[]): Promise<Record<string, string>>
   selectVault(): Promise<string | null>
   getVaultPath(): Promise<string | null>
   setVaultPath(path: string): Promise<void>
@@ -28,6 +30,7 @@ export interface HomeCardsAPI {
   remove(path: string): Promise<void>
   readBinary(path: string): Promise<string>
   writeBinary(path: string, base64: string): Promise<void>
+  readMany?(paths: string[]): Promise<Record<string, string>>
   openFolder(path: string): Promise<void>
   httpJson?(url: string): Promise<string>
   httpBinary?(url: string): Promise<string>
@@ -69,6 +72,15 @@ class ElectronStorage implements VaultStorage {
   remove(path: string) { return this.api().remove(path) }
   readBinary(path: string) { return this.api().readBinary(path) }
   writeBinary(path: string, base64: string) { return this.api().writeBinary(path, base64) }
+  async readMany(paths: string[]): Promise<Record<string, string>> {
+    const api = this.api()
+    if (api.readMany) return api.readMany(paths)
+    const out: Record<string, string> = {}
+    await Promise.all(paths.map(async (p) => {
+      try { out[p] = await api.read(p) } catch { /* 缺失跳过 */ }
+    }))
+    return out
+  }
   selectVault() { return this.api().selectVault() }
   getVaultPath() { return this.api().getVaultPath() }
   async setVaultPath(path: string) { await this.api().setVaultPath(path) }
@@ -135,6 +147,11 @@ class BrowserStorage implements VaultStorage {
 
   async readBinary(path: string): Promise<string> { return this.read(path) }
   async writeBinary(path: string, base64: string): Promise<void> { return this.write(path, base64) }
+  async readMany(paths: string[]): Promise<Record<string, string>> {
+    const out: Record<string, string> = {}
+    for (const p of paths) { const v = localStorage.getItem(`hc:${p}`); if (v !== null) out[p] = v }
+    return out
+  }
 
   async selectVault(): Promise<string | null> {
     return await this.getVaultPath()

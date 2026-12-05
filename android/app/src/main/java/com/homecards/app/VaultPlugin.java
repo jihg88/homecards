@@ -7,6 +7,7 @@ import android.os.Environment;
 import android.provider.Settings;
 import android.util.Base64;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -242,6 +243,32 @@ public class VaultPlugin extends Plugin {
             call.resolve();
         } catch (Exception e) {
             call.reject("写入失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void readMany(PluginCall call) {
+        if (!check(call)) return;
+        JSArray paths = call.getArray("paths");
+        JSObject out = new JSObject();
+        try {
+            if (paths != null) {
+                for (Object o : paths.toList()) {
+                    if (o == null) continue;
+                    String p = String.valueOf(o);
+                    try {
+                        File f = file(p);
+                        if (f.isFile()) out.put(p, new String(bytes(f), StandardCharsets.UTF_8));
+                    } catch (Exception ignored) {
+                        // 单个文件坏掉不影响整批
+                    }
+                }
+            }
+            JSObject res = new JSObject();
+            res.put("files", out);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("批量读取失败: " + e.getMessage());
         }
     }
 

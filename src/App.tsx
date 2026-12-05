@@ -460,32 +460,63 @@ export default function App() {
     notify(`已保存 · ${pName}现有 ${count} 张，可继续制卡`)
   }
 
+  /**
+   * 单卡乐观更新：先改内存里的这张卡再刷 UI，不触发整库重读。
+   * 手机上一张卡的收藏/记忆开关若等 reload 完成，要等 3~4 秒（全库卡片 + 全部图片 base64 重读一遍）。
+   */
+  const patchCard = useCallback((next: Card) => {
+    setData((prev) => (prev ? { ...prev, cards: prev.cards.map((c) => (c.id === next.id ? next : c)) } : prev))
+    setDetailCard((prev) => (prev?.id === next.id ? next : prev))
+  }, [])
+
   const toggleFavorite = async (card: Card) => {
     if (!vaultPath || !data) return
     const favorite = !card.favorite
-    const next: Card = {
+    const optimistic: Card = {
       ...card,
       favorite,
       inReview: data.settings.favoriteSyncsReview && favorite ? true : card.inReview,
     }
-    await saveCard(storage, vaultPath, next, deviceId, userId)
-    setDetailCard((prev) => (prev?.id === card.id ? next : prev))
-    await reload(vaultPath)
+    // 「收藏即加入记忆」时，收藏要顶掉既有的「无需记忆」标记，否则派生结果还是 false
+    const clearOut = Boolean(data.settings.favoriteSyncsReview && favorite && deckState.cardOverrides[card.id])
+    const ds = clearOut
+      ? { ...deckState, cardOverrides: { ...deckState.cardOverrides } }
+      : deckState
+    if (clearOut) delete ds.cardOverrides[card.id]
+    if (ds !== deckState) setDeckState(ds)
+    const resolved = resolveReviewIds({ [card.id]: optimistic.partition }, ds, data.tree)
+    patchCard({ ...optimistic, inReview: resolved.has(card.id) })
+    try {
+      await saveCard(storage, vaultPath, optimistic, deviceId, userId)
+      if (clearOut) await setCardOverride(storage, vaultPath, userId, card.id, null)
+    } catch (e) {
+      notify(`保存失败：${e instanceof Error ? e.message : String(e)}`)
+      await reload(vaultPath)
+    }
   }
 
   /** 卡片「无需记忆 / 正常记忆」：只能剔除或恢复，不能凭空加入（加入靠订阅分区） */
   const toggleMemory = async (card: Card) => {
-    if (!vaultPath) return
-    if (card.inReview) {
-      await setCardOverride(storage, vaultPath, userId, card.id, 'out')
+    if (!vaultPath || !data) return
+    const turningOff = card.inReview
+    const co = { ...deckState.cardOverrides }
+    if (turningOff) co[card.id] = 'out'
+    else delete co[card.id]
+    const ds = { ...deckState, cardOverrides: co }
+    setDeckState(ds)
+    const resolved = resolveReviewIds({ [card.id]: card.partition }, ds, data.tree)
+    patchCard({ ...card, inReview: resolved.has(card.id) })
+    try {
+      await setCardOverride(storage, vaultPath, userId, card.id, turningOff ? 'out' : null)
+    } catch (e) {
+      notify(`保存失败：${e instanceof Error ? e.message : String(e)}`)
       await reload(vaultPath)
-      setDetailCard((prev) => (prev?.id === card.id ? { ...prev, inReview: false } : prev))
+      return
+    }
+    if (turningOff) {
       notify('已标记「无需记忆」，不再进入记忆队列')
     } else {
       // 恢复：清除 out 标记即可（前提是该分区已订阅，否则仍不在队列中）
-      await setCardOverride(storage, vaultPath, userId, card.id, null)
-      await reload(vaultPath)
-      setDetailCard((prev) => (prev?.id === card.id ? { ...prev, inReview: true } : prev))
       const subscribed = card.partition && deckSubscribed(card.partition)
       notify(subscribed ? '已恢复「正常记忆」' : '已恢复，但该分区尚未订阅，请先在左侧订阅分区')
     }
