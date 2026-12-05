@@ -1,4 +1,23 @@
 import { useState } from 'react'
+
+/** 订阅铃铛图标：内联 SVG，避免 emoji 在部分手机 WebView 首次加载时显示为空白占位 */
+function BellIcon({ state }: { state: 'on' | 'off' | 'excepted' }) {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style={{ display: 'block' }}>
+      <path
+        d="M12 3.2a4.6 4.6 0 0 0-4.6 4.6v3.9L5.6 15h12.8l-1.8-3.3V7.8A4.6 4.6 0 0 0 12 3.2z"
+        fill={state === 'on' ? 'currentColor' : 'none'}
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path d="M9.8 18.4a2.2 2.2 0 0 0 4.4 0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      {state !== 'on' && (
+        <path d="M4.4 4.4 19.6 19.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      )}
+    </svg>
+  )
+}
 import type { Card, Tree, TreeNode } from '../core/model'
 import { countForNode, descendantsOf, dueCountForNode, partitionChain, sortedNodes } from '../core/filter'
 import { todayStr } from '../core/model'
@@ -164,7 +183,7 @@ export default function DeckTree({
                         : s.effective ? '已订阅（含子分区），点击取消订阅' : '订阅此分区（含子分区），加入记忆模式'}
                       onClick={() => onToggleSubscribe(node.id, !s.effective)}
                     >
-                      {s.effective ? '🔔' : s.excepted ? '🔕' : '♢'}
+                      <BellIcon state={s.effective ? 'on' : s.excepted ? 'excepted' : 'off'} />
                     </button>
                   )
                 })()}

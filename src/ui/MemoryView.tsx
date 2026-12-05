@@ -1,83 +1,69 @@
 import { useMemo, useState } from 'react'
-import type { Card, DeckOption, Tree, TreeNode } from '../core/model'
-import { DEFAULT_DECK_OPTIONS, defaultDeckOption, todayStr } from '../core/model'
-import { countForNode, deckStats, descendantsOf, sortedNodes } from '../core/filter'
-import type { DeckStateFile } from '../storage/decks'
-import { useDialog } from './Dialogs'
+import type { Card, Tree, TreeNode } from '../core/model'
+import { todayStr } from '../core/model'
+import { sortedNodes } from '../core/filter'
+import { deckStats, type DeckStats } from '../core/studyQueue'
+import { computeSubStates, isDeckPaused, type DeckStateFile } from '../storage/decks'
 
 interface Props {
   tree: Tree
-  cards: Card[]                    // 已按用户订阅/override 套用 inReview
+  cards: Card[]
   deckState: DeckStateFile
   onStudy: (nodeId: string | null) => void
   onToggleSubscribe: (nodeId: string, on: boolean) => void
-  onSetOption: (nodeId: string, opt: DeckOption) => void
+  onOpenOptions: (node: TreeNode) => void
   onTogglePause: (nodeId: string) => void
-  onExit: () => void
 }
-
-interface Row { node: TreeNode; depth: number; stat: ReturnType<typeof deckStats> }
 
 const LS_KEY = 'hc:memoryExpanded'
 
+interface Row { node: TreeNode; depth: number; stat: DeckStats }
+
 export default function MemoryView({
-  tree, cards, deckState, onStudy, onToggleSubscribe, onSetOption, onTogglePause, onExit,
+  tree, cards, deckState, onStudy, onToggleSubscribe, onOpenOptions, onTogglePause,
 }: Props) {
-  const dialog = useDialog()
   const today = todayStr()
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     try { return new Set(JSON.parse(localStorage.getItem(LS_KEY) || '[]') as string[]) } catch { return new Set() }
   })
-  const [detail, setDetail] = useState<TreeNode | null>(null)
 
-  const statOf = (id: string) => deckStats(cards, tree, id, today, Boolean(deckState.options[id]?.paused))
+  const subStates = useMemo(() => computeSubStates(tree, deckState), [tree, deckState])
+  const statMap = useMemo(() => {
+    const m: Record<string, DeckStats> = {}
+    for (const n of tree.nodes) m[n.id] = deckStats(cards, tree, deckState, n.id, today)
+    return m
+  }, [cards, tree, deckState, today])
+
+  // 总览：把各顶层分区（含子孙）配额内可用量相加
   const allStat = useMemo(() => {
-    const pool = cards.filter((c) => c.inReview)
-    const isNew = (c: Card) => c.sched.reps === 0
-    const isLearning = (c: Card) => c.sched.reps > 0 && (c.sched.interval === 0 || (c.sched.lastReviewed === today && c.sched.interval < 1))
-    const isReview = (c: Card) => c.sched.reps > 0 && c.sched.interval > 0 && c.sched.due <= today
-    return {
-      newCount: pool.filter(isNew).length,
-      learningCount: pool.filter(isLearning).length,
-      reviewCount: pool.filter(isReview).length,
-      total: pool.length,
-      paused: false,
+    const roots = tree.nodes.filter((n) => n.parent === null)
+    const sum = { newCount: 0, learningCount: 0, reviewCount: 0, total: 0 }
+    for (const r of roots) {
+      if (roots.length === 1) continue
+      const s = statMap[r.id]
+      if (!s) continue
+      sum.newCount += s.newCount; sum.learningCount += s.learningCount
+      sum.reviewCount += s.reviewCount; sum.total += s.total
     }
-  }, [cards, today])
-
-  // 只显示该用户有背诵任务的分区：分区及子孙中有 inReview 卡片才显示
-  const activeIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const c of cards) {
-      if (!c.inReview || !c.partition) continue
-      for (const p of [c.partition, ...descendantsOf(tree, c.partition)]) void p
-      // 把祖孙链上所有节点都标记为活跃
-      let cur: string | null = c.partition
-      const guard = new Set<string>()
-      while (cur && !guard.has(cur)) {
-        guard.add(cur)
-        ids.add(cur)
-        cur = tree.nodes.find((n) => n.id === cur)?.parent ?? null
-      }
-    }
-    return ids
-  }, [cards, tree])
+    if (roots.length === 1 && statMap[roots[0].id]) return statMap[roots[0].id]
+    return { ...sum, paused: false }
+  }, [tree, statMap])
 
   const rows = useMemo(() => {
     const result: Row[] = []
-    const walk = (parentId: string | null, depth: number, ancestorActive: boolean) => {
+    const walk = (parentId: string | null, depth: number) => {
       for (const n of sortedNodes(tree).filter((x) => (x.parent ?? null) === parentId)) {
-        const stat = statOf(n.id)
-        const active = ancestorActive || activeIds.has(n.id) || stat.total > 0 || deckState.subscribed.includes(n.id)
-        if (!active) continue
+        const stat = statMap[n.id]
+        const sub = subStates[n.id]
+        const meaningful = stat.total > 0 || hasDescendantCards(tree, statMap, n.id)
+        if (!sub?.effective || !meaningful) continue
         result.push({ node: n, depth, stat })
-        if (expanded.has(n.id)) walk(n.id, depth + 1, active)
+        if (expanded.has(n.id)) walk(n.id, depth + 1)
       }
     }
-    walk(null, 0, false)
+    walk(null, 0)
     return result
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tree, cards, deckState, expanded, activeIds, today])
+  }, [tree, statMap, subStates, expanded])
 
   const toggle = (id: string) => {
     setExpanded((prev) => {
@@ -89,33 +75,10 @@ export default function MemoryView({
   }
 
   const resetView = () => {
-    const first = new Set(tree.nodes.filter((n) => n.parent === null).map((n) => n.id))
-    // 默认只展开到两级：根 + 根的子节点
-    const two = new Set(first)
-    for (const root of first) for (const n of tree.nodes.filter((x) => x.parent === root)) two.add(n.id)
+    const two = new Set<string>()
+    for (const n of tree.nodes) if (n.parent === null || tree.nodes.some((x) => x.id === n.parent && x.parent === null)) two.add(n.id)
     setExpanded(two)
     localStorage.setItem(LS_KEY, JSON.stringify([...two]))
-  }
-
-  const openDetail = async (node: TreeNode) => {
-    const opt = deckState.options[node.id] ?? defaultDeckOption()
-    const subscribed = deckState.subscribed.includes(node.id)
-    const choice = await dialog.action(
-      `分区「${node.name}」设置`,
-      [
-        { label: subscribed ? '取消订阅' : '订阅此分区', value: 'sub' },
-        { label: opt.paused ? '恢复计划' : '暂停计划', value: 'pause' },
-        { label: '更换选项组', value: 'opt' },
-        { label: '取消', value: '' },
-      ],
-    )
-    if (choice === 'sub') onToggleSubscribe(node.id, !subscribed)
-    else if (choice === 'pause') onTogglePause(node.id)
-    else if (choice === 'opt') {
-      const options = [...DEFAULT_DECK_OPTIONS, opt]
-      const v = await dialog.action('选择选项组', options.map((o) => ({ label: `${o.name}（每日新学 ${o.dailyNew}）`, value: o.id })))
-      if (v) onSetOption(node.id, options.find((o) => o.id === v) ?? opt)
-    }
   }
 
   const badge = (label: string, n: number, cls: string) => (
@@ -126,7 +89,7 @@ export default function MemoryView({
     <div className="memory-view">
       <div className="content-head">
         <span className="crumb">🧠 记忆模式</span>
-        <span className="substat">按你的订阅与计划显示</span>
+        <span className="substat">按你的订阅与学习方案显示</span>
         <div className="spacer" />
         <button className="btn sm" onClick={resetView}>重置视图</button>
       </div>
@@ -135,37 +98,41 @@ export default function MemoryView({
         <span><i className="lg blue" />新卡 {allStat.newCount}</span>
         <span><i className="lg red" />学习中 {allStat.learningCount}</span>
         <span><i className="lg green" />复习 {allStat.reviewCount}</span>
-        <span className="hint">新卡=还没学过（受每日上限）；学习中=今天学过、还在当天短周期；复习=以前学过、今天到期</span>
+        <span className="hint">新卡=还没学过（受各分区每日上限）；学习中=今天学过、还在当天短周期；复习=以前学过、今天到期</span>
       </div>
 
       <div className="memory-quick">
         <div className="quick-info">
-          <b>📚 全部卡片</b>
+          <b>📚 快速学习</b>
           <span className="hint">今日任务：新卡 {allStat.newCount} · 学习中 {allStat.learningCount} · 复习 {allStat.reviewCount}</span>
         </div>
-        <button className="btn quick-study" disabled={allStat.total === 0} onClick={() => onStudy(null)}>⚡ 快速学习</button>
+        <button className="btn quick-study" disabled={allStat.total === 0} onClick={() => onStudy(null)}>⚡ 开始</button>
       </div>
 
       <div className="memory-tree">
-
         {rows.map(({ node, depth, stat }) => {
-          const hasChildren = tree.nodes.some((n) => n.parent === node.id && activeIds.has(n.id)) && descendantsOf(tree, node.id).some((id) => id !== node.id && activeIds.has(id))
-          const subscribed = deckState.subscribed.includes(node.id)
+          const hasChildren = rows.some((r) => r.node.parent === node.id)
+          const paused = isDeckPaused(deckState, node.id)
           return (
             <div key={node.id} className={`memory-row ${stat.total === 0 ? 'faded' : ''}`} style={{ paddingLeft: 8 + depth * 20 }}>
-              <button className="mem-arrow" onClick={() => toggle(node.id)} title="展开/收起">
+              <button
+                className="mem-arrow"
+                onClick={(e) => { e.stopPropagation(); toggle(node.id) }}
+                title="展开/收起"
+                disabled={!hasChildren}
+              >
                 {hasChildren ? (expanded.has(node.id) ? '▼' : '▶') : '·'}
               </button>
-              <button className="mem-name" onClick={() => stat.total > 0 && onStudy(node.id)} title={stat.paused ? '计划已暂停' : ''}>
-                {subscribed ? '🔔' : '📂'} {node.name} {stat.paused && <span className="paused-tag">暂停</span>}
+              <button className="mem-name" onClick={() => stat.total > 0 && onStudy(node.id)} title={paused ? '计划已暂停' : ''}>
+                {node.name} {paused && <span className="paused-tag">暂停</span>}
               </button>
               <span className="mem-stats">
                 {badge('新卡', stat.newCount, 'blue')}
                 {badge('学习中', stat.learningCount, 'red')}
                 {badge('复习', stat.reviewCount, 'green')}
               </span>
-              <button className="btn sm" onClick={() => stat.total > 0 && onStudy(node.id)}>学习</button>
-              <button className="icon-btn" title="订阅/选项组/暂停" onClick={() => openDetail(node)}>⚙</button>
+              <button className="btn sm" disabled={stat.total === 0} onClick={() => onStudy(node.id)}>学习</button>
+              <button className="icon-btn" title="学习方案" onClick={() => onOpenOptions(node)}>⚙</button>
             </div>
           )
         })}
@@ -176,6 +143,27 @@ export default function MemoryView({
           </div>
         )}
       </div>
+      <p className="hint" style={{ marginTop: 14 }}>
+        每个分区独立计算每日上限；未绑定方案的分区自动继承上级方案。点 ⚙ 可切换方案、调整当前分区或仅限今日上限、暂停计划。
+      </p>
+
+      {/* 订阅/暂停快捷入口：只对已订阅分区显示暂停切换 */}
+      {rows.length > 0 && (
+        <p className="hint" style={{ marginTop: 6 }}>
+          需要取消订阅或暂停某个分区？点该分区 ⚙ 里的「暂停计划」，或回预览模式左侧点 🔔。
+          <button className="link-btn" onClick={() => { const first = rows[0]; if (first) onTogglePause(first.node.id) }}>（快捷：暂停/恢复第一个分区）</button>
+        </p>
+      )}
     </div>
   )
+}
+
+function hasDescendantCards(tree: Tree, statMap: Record<string, DeckStats>, nodeId: string): boolean {
+  let found = false
+  for (const n of tree.nodes) {
+    if (n.parent === nodeId) {
+      if ((statMap[n.id]?.total ?? 0) > 0 || hasDescendantCards(tree, statMap, n.id)) { found = true; break }
+    }
+  }
+  return found
 }

@@ -9,40 +9,72 @@ export interface TreeNode {
   order: number
 }
 
-/** 牌组选项组（类似 Anki 的 Options Group） */
+/**
+ * 学习方案（选项组），参考 Anki 牌组选项。
+ * 说明：本软件的规则是「方案只作用于该分区直属卡片，子分区各自独立」，
+ * 未绑定方案的分区自动继承最近的祖先方案。
+ */
 export interface DeckOption {
   id: string
   name: string
-  dailyNew: number          // 每日新学上限
-  learningSteps: number[]   // 新学步骤（分钟），如 [1, 6, 10]
-  graduateInterval: number  // 新学毕业后的天数
-  reviewIntervals: [number, number, number, number] // 复习时 过/不确定/确定/掌握 的天数
-  paused?: boolean          // 该分区计划是否暂停
+  dailyNew: number              // 每日新卡片上限（张/天）
+  dailyReview: number           // 每日复习上限（张/天）
+  learningSteps: number[]       // 初学间隔（分钟），如 [1, 10]
+  graduatingInterval: number    // 「毕业」卡片再现间隔（天）
+  easyInterval: number          // 「简单」卡片再现间隔（天）
+  lapseInterval: number         // 遗忘后重学间隔（分钟）
+  minimumInterval: number       // 最小间隔（天）
+  maximumInterval: number       // 最大间隔（天）
+  startingEase: number          // 初始简单度
+  easyBonus: number             // 「简单」间隔系数
+  hardFactor: number            // 「困难」间隔系数
+  newCardOrder: 'deck' | 'random'          // 新卡抽取顺序
+  reviewOrder: 'due' | 'random'            // 复习排列顺序
+  newReviewMix: 'mixed' | 'newFirst' | 'reviewFirst' // 学新/复习先后
+  leechThreshold: number        // 记忆难点阈值（遗忘次数）
+  leechAction: 'tag' | 'suspend' // 记忆难点处理
+  paused?: boolean              // 该分区计划是否暂停
 }
 
 export const DEFAULT_DECK_OPTIONS: DeckOption[] = [
   {
-    id: 'opt-word', name: '单词短语（每日25，快节奏）', dailyNew: 25,
-    learningSteps: [1, 6, 10], graduateInterval: 4,
-    reviewIntervals: [1, 3, 5, 7],
+    id: 'opt-word', name: '单词短语（每日30，短促频繁）',
+    dailyNew: 30, dailyReview: 200,
+    learningSteps: [1, 10], graduatingInterval: 1, easyInterval: 4,
+    lapseInterval: 10, minimumInterval: 1, maximumInterval: 365,
+    startingEase: 2.5, easyBonus: 1.3, hardFactor: 1.2,
+    newCardOrder: 'deck', reviewOrder: 'due', newReviewMix: 'mixed',
+    leechThreshold: 8, leechAction: 'tag',
   },
   {
-    id: 'opt-normal', name: '常规知识（每日10）', dailyNew: 10,
-    learningSteps: [5, 20], graduateInterval: 1,
-    reviewIntervals: [2, 3, 5, 8],
+    id: 'opt-note', name: '知识随记（每日5，长周期）',
+    dailyNew: 5, dailyReview: 30,
+    learningSteps: [10, 60], graduatingInterval: 3, easyInterval: 7,
+    lapseInterval: 30, minimumInterval: 1, maximumInterval: 3650,
+    startingEase: 2.5, easyBonus: 1.3, hardFactor: 1.2,
+    newCardOrder: 'deck', reviewOrder: 'due', newReviewMix: 'mixed',
+    leechThreshold: 8, leechAction: 'tag',
   },
   {
-    id: 'opt-deep', name: '理解/繁杂（每日2，长周期）', dailyNew: 2,
-    learningSteps: [10, 60], graduateInterval: 3,
-    reviewIntervals: [3, 5, 10, 21],
+    id: 'opt-drill', name: '题目整理（每日10，反复刷题）',
+    dailyNew: 10, dailyReview: 50,
+    learningSteps: [1, 10], graduatingInterval: 1, easyInterval: 4,
+    lapseInterval: 10, minimumInterval: 1, maximumInterval: 365,
+    startingEase: 2.5, easyBonus: 1.3, hardFactor: 1.2,
+    newCardOrder: 'deck', reviewOrder: 'due', newReviewMix: 'mixed',
+    leechThreshold: 8, leechAction: 'tag',
   },
 ]
 
 export function defaultDeckOption(): DeckOption {
   return {
-    id: 'opt-default', name: '默认（每日20）', dailyNew: 20,
-    learningSteps: [1, 10], graduateInterval: 4,
-    reviewIntervals: [1, 3, 5, 7],
+    id: 'opt-default', name: '默认（每日20）',
+    dailyNew: 20, dailyReview: 200,
+    learningSteps: [1, 10], graduatingInterval: 1, easyInterval: 4,
+    lapseInterval: 10, minimumInterval: 1, maximumInterval: 365,
+    startingEase: 2.5, easyBonus: 1.3, hardFactor: 1.2,
+    newCardOrder: 'deck', reviewOrder: 'due', newReviewMix: 'mixed',
+    leechThreshold: 8, leechAction: 'tag',
   }
 }
 
@@ -133,10 +165,10 @@ export const FIELD_LABELS: Record<string, string> = {
 }
 
 export const RATING_LABELS: Record<Rating, string> = {
-  pass: '过',
-  uncertain: '不确定',
-  sure: '确定',
-  mastered: '已掌握',
+  pass: '忘记',
+  uncertain: '困难',
+  sure: '良好',
+  mastered: '简单',
 }
 
 export function todayStr(): string {

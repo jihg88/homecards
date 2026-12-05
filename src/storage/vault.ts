@@ -19,15 +19,16 @@ export const DEFAULT_TREE: Tree = {
 
 export const DEFAULT_NOTE_TYPES: NoteTypes = {
   types: [
-    { id: 'standard', name: '标准题', fields: ['front', 'back', 'remark'] },
+    { id: 'standard', name: '标准正反面', fields: ['front', 'back', 'remark'] },
     { id: 'front_only', name: '仅正面', fields: ['front', 'remark'] },
-    { id: 'qa', name: '问答', fields: ['front', 'back'] },
-    { id: 'blank', name: '空白自由', fields: ['front'] },
     { id: 'doodle', name: '涂鸦挖空', fields: ['front', 'back', 'remark'], doodle: true },
     { id: 'cloze', name: '文字挖空', fields: ['front', 'remark'] },
     { id: 'recite', name: '全文背诵', fields: ['front', 'remark'] },
   ],
 }
+
+/** 旧牌组类型迁移：问答→标准正反面，空白自由→仅正面 */
+export const LEGACY_TYPE_MAP: Record<string, string> = { qa: 'standard', blank: 'front_only' }
 
 const SAMPLE_CARDS: Card[] = [
   {
@@ -94,12 +95,15 @@ export async function loadVault(storage: VaultStorage, root: string, userId = 'u
   await ensureVault(storage, root)
   const tree = JSON.parse(await storage.read(join(root, 'tree.json'))) as Tree
   const noteTypesRaw = JSON.parse(await storage.read(join(root, 'note-types.json'))) as NoteTypes
-  // 旧库补齐新增的牌组类型（文字挖空/全文背诵）
+  // 迁移：去掉重复的「问答」「空白自由」，标准题改名「标准正反面」，并补齐新增类型
+  const cleaned = noteTypesRaw.types
+    .filter((t) => !LEGACY_TYPE_MAP[t.id])
+    .map((t) => (t.id === 'standard' ? { ...t, name: '标准正反面' } : t))
   const noteTypes: NoteTypes = {
     ...noteTypesRaw,
     types: [
-      ...noteTypesRaw.types,
-      ...DEFAULT_NOTE_TYPES.types.filter((t) => !noteTypesRaw.types.some((x) => x.id === t.id)),
+      ...cleaned,
+      ...DEFAULT_NOTE_TYPES.types.filter((t) => !cleaned.some((x) => x.id === t.id)),
     ],
   }
   const names = await storage.list(join(root, 'cards'))
@@ -108,9 +112,10 @@ export async function loadVault(storage: VaultStorage, root: string, userId = 'u
       .filter((n) => n.endsWith('.json'))
       .map(async (n) => JSON.parse(await storage.read(join(root, 'cards', n))) as Card),
   )
-  // 旧数据迁移：无 inReview 字段时按原 favorite 推断；无 tags 时补空数组
+  // 旧数据迁移：无 inReview 字段时按原 favorite 推断；无 tags 时补空数组；旧牌型映射
   const compat = cards.map((c) => ({
     ...c,
+    type: LEGACY_TYPE_MAP[c.type] ?? c.type,
     inReview: typeof c.inReview === 'boolean' ? c.inReview : c.favorite,
     tags: Array.isArray(c.tags) ? c.tags : [],
   }))

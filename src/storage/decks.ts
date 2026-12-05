@@ -1,32 +1,90 @@
-// 按用户的牌组状态：订阅分区、选项组绑定、暂停计划、卡片级取消背诵
+// 按用户的牌组状态：订阅、学习方案（预设库 + 分区绑定 + 覆盖）、每日计数、卡片剔除
 import type { DeckOption } from '../core/model'
-import { defaultDeckOption } from '../core/model'
+import { DEFAULT_DECK_OPTIONS, defaultDeckOption, todayStr } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
+
+export interface LimitsOverride { dailyNew?: number; dailyReview?: number }
+export interface TodayLimits extends LimitsOverride { date?: string }
+export interface DailyCounts { date: string; counts: Record<string, { new: number; review: number }> }
 
 export interface DeckStateFile {
   version: number
-  subscribed: string[]                 // 显式订阅的分区 id
-  unsubscribed: string[]               // 父节点已订阅时，单独取消订阅的例外节点
-  options: Record<string, DeckOption>  // 分区 id -> 选项组（含 paused 标记）
-  cardOverrides: Record<string, 'in' | 'out'> // 卡片 id -> 手动加入/取消背诵（优先于订阅）
+  subscribed: string[]                        // 显式订阅的分区
+  unsubscribed: string[]                      // 父订阅下被单独取消的子分区
+  presets: Record<string, DeckOption>         // 学习方案预设库
+  deckPreset: Record<string, string>          // 分区 -> 预设 id
+  deckLimits: Record<string, LimitsOverride>  // 当前分区覆盖（仅每日上限）
+  todayLimits: Record<string, TodayLimits>    // 仅限今日覆盖
+  pausedDecks: string[]                       // 暂停计划的分区
+  cardOverrides: Record<string, 'in' | 'out'>
+  daily: DailyCounts                          // 今日各分区已学计数
 }
 
 const pathOf = (userId: string) => `users/${userId}/decks.json`
-const EMPTY: DeckStateFile = { version: 1, subscribed: [], unsubscribed: [], options: {}, cardOverrides: {} }
+
+function seedPresets(): Record<string, DeckOption> {
+  const m: Record<string, DeckOption> = {}
+  for (const p of [...DEFAULT_DECK_OPTIONS, defaultDeckOption()]) m[p.id] = p
+  return m
+}
+
+function emptyState(): DeckStateFile {
+  return {
+    version: 2, subscribed: [], unsubscribed: [],
+    presets: seedPresets(), deckPreset: {}, deckLimits: {}, todayLimits: {},
+    pausedDecks: [], cardOverrides: {}, daily: { date: todayStr(), counts: {} },
+  }
+}
 
 async function read(storage: VaultStorage, root: string, userId: string): Promise<DeckStateFile> {
   try {
-    const d = JSON.parse(await storage.read(join(root, pathOf(userId)))) as DeckStateFile
-    return {
-      version: 1,
-      subscribed: d.subscribed ?? [],
-      unsubscribed: d.unsubscribed ?? [],
-      options: d.options ?? {},
-      cardOverrides: d.cardOverrides ?? {},
+    const raw = JSON.parse(await storage.read(join(root, pathOf(userId)))) as Partial<DeckStateFile> & { options?: Record<string, DeckOption> }
+    const base = emptyState()
+    // 旧数据迁移：v1 的 options[nodeId] 转成预设并绑定到该分区
+    const presets = { ...base.presets, ...(raw.presets ?? {}) }
+    const deckPreset = { ...(raw.deckPreset ?? {}) }
+    const pausedDecks = new Set(raw.pausedDecks ?? [])
+    if (raw.options) {
+      for (const [nodeId, opt] of Object.entries(raw.options)) {
+        if (opt && opt.id) {
+          presets[opt.id] = opt
+          deckPreset[nodeId] = opt.id
+          if (opt.paused) pausedDecks.add(nodeId)
+        }
+      }
     }
+    // 归一化：旧方案可能缺少新字段，用默认值补齐，避免 NaN
+    for (const [id, p] of Object.entries(presets)) {
+      const base0 = defaultDeckOption()
+      presets[id] = {
+        ...base0,
+        ...p,
+        id,
+        name: p.name ?? base0.name,
+        learningSteps: Array.isArray(p.learningSteps) && p.learningSteps.length ? p.learningSteps : base0.learningSteps,
+      }
+    }
+    const d: DeckStateFile = {
+      version: 2,
+      subscribed: raw.subscribed ?? [],
+      unsubscribed: raw.unsubscribed ?? [],
+      presets, deckPreset,
+      deckLimits: raw.deckLimits ?? {},
+      todayLimits: raw.todayLimits ?? {},
+      pausedDecks: [...pausedDecks],
+      cardOverrides: raw.cardOverrides ?? {},
+      daily: raw.daily ?? { date: todayStr(), counts: {} },
+    }
+    return ensureDailyReset(d)
   } catch {
-    return { ...EMPTY, subscribed: [], unsubscribed: [], options: {}, cardOverrides: {} }
+    return emptyState()
   }
+}
+
+function ensureDailyReset(d: DeckStateFile): DeckStateFile {
+  const today = todayStr()
+  if (d.daily?.date === today) return d
+  return { ...d, daily: { date: today, counts: {} } }
 }
 
 async function write(storage: VaultStorage, root: string, userId: string, d: DeckStateFile): Promise<void> {
@@ -37,11 +95,7 @@ export async function loadDeckState(storage: VaultStorage, root: string, userId:
   return read(storage, root, userId)
 }
 
-/**
- * 订阅某分区：
- * - 订阅(on)：加入 subscribed，并清空该节点及其所有子孙的「单独取消」例外（父订阅即全部恢复）
- * - 取消(off)：移出 subscribed，并标记为「单独取消」例外（父订阅时该分支保持关闭）
- */
+// ---- 订阅 ----
 export async function toggleSubscribe(
   storage: VaultStorage, root: string, userId: string,
   nodeId: string, on: boolean, descendants: (id: string) => string[],
@@ -61,21 +115,8 @@ export async function toggleSubscribe(
   await write(storage, root, userId, d)
 }
 
-/** 直接设置某节点的有效订阅状态（记忆模式齿轮菜单用），语义同 toggleSubscribe */
-export async function setNodeSubscribed(
-  storage: VaultStorage, root: string, userId: string,
-  nodeId: string, on: boolean, descendants: (id: string) => string[],
-): Promise<void> {
-  return toggleSubscribe(storage, root, userId, nodeId, on, descendants)
-}
-
 export interface NodeSubState { effective: boolean; excepted: boolean }
 
-/**
- * 解析每个节点的有效订阅状态（就近显式状态优先）：
- * 从节点向上找最近的「显式订阅 / 单独取消」，命中订阅=有效、命中取消=无效，都没有=未订阅。
- * excepted=true 表示该节点处于"父已订阅但自己单独取消"的例外状态。
- */
 export function computeSubStates(
   tree: { nodes: { id: string; parent: string | null }[] }, state: DeckStateFile,
 ): Record<string, NodeSubState> {
@@ -94,9 +135,8 @@ export function computeSubStates(
       if (unsub.has(cur)) { effective = false; hitExplicit = true; break }
       cur = parentOf.get(cur) ?? null
     }
-    // excepted：自身或最近祖先为"单独取消"，且更上层仍有订阅
     let excepted = false
-    if (!effective) {
+    if (!effective && hitExplicit) {
       let c2: string | null = n.id
       const g2 = new Set<string>()
       while (c2 && !g2.has(c2)) {
@@ -104,24 +144,99 @@ export function computeSubStates(
         if (unsub.has(c2)) { excepted = true; break }
         c2 = parentOf.get(c2) ?? null
       }
-      if (!hitExplicit) excepted = false
     }
     out[n.id] = { effective, excepted }
   }
   return out
 }
 
-export async function setDeckOption(storage: VaultStorage, root: string, userId: string, nodeId: string, opt: DeckOption): Promise<void> {
+export function resolveReviewIds(
+  cardPartitions: Record<string, string | null>,
+  state: DeckStateFile,
+  tree: { nodes: { id: string; parent: string | null }[] },
+): Set<string> {
+  const states = computeSubStates(tree, state)
+  const result = new Set<string>()
+  for (const [id, p] of Object.entries(cardPartitions)) {
+    if (!p || !states[p]?.effective) continue
+    if (state.cardOverrides[id] === 'out') continue
+    result.add(id)
+  }
+  return result
+}
+
+// ---- 学习方案 ----
+type TreeLike = { nodes: { id: string; parent: string | null }[] }
+
+/** 分区生效的方案：自身绑定优先，否则向上继承最近祖先，都没有用默认 */
+export function effectiveOption(state: DeckStateFile, tree: TreeLike, nodeId: string): DeckOption {
+  const parentOf = new Map(tree.nodes.map((n) => [n.id, n.parent]))
+  let cur: string | null = nodeId
+  const guard = new Set<string>()
+  while (cur && !guard.has(cur)) {
+    guard.add(cur)
+    const pid = state.deckPreset[cur]
+    if (pid && state.presets[pid]) return state.presets[pid]
+    cur = parentOf.get(cur) ?? null
+  }
+  return state.presets['opt-default'] ?? defaultDeckOption()
+}
+
+/** 分区生效的每日上限：预设 → 当前分区覆盖 → 仅限今日覆盖 */
+export function effectiveLimits(
+  state: DeckStateFile, tree: TreeLike, nodeId: string, today = todayStr(),
+): { dailyNew: number; dailyReview: number } {
+  const opt = effectiveOption(state, tree, nodeId)
+  const dl = state.deckLimits[nodeId]
+  const tl = state.todayLimits[nodeId]
+  const useToday = tl && tl.date === today
+  return {
+    dailyNew: (useToday ? tl.dailyNew : undefined) ?? dl?.dailyNew ?? opt.dailyNew,
+    dailyReview: (useToday ? tl.dailyReview : undefined) ?? dl?.dailyReview ?? opt.dailyReview,
+  }
+}
+
+export function isDeckPaused(state: DeckStateFile, nodeId: string): boolean {
+  return state.pausedDecks.includes(nodeId)
+}
+
+export async function setDeckPreset(storage: VaultStorage, root: string, userId: string, nodeId: string, presetId: string): Promise<void> {
   const d = await read(storage, root, userId)
-  d.options[nodeId] = opt
+  d.deckPreset[nodeId] = presetId
+  await write(storage, root, userId, d)
+}
+
+export async function savePreset(storage: VaultStorage, root: string, userId: string, opt: DeckOption): Promise<void> {
+  const d = await read(storage, root, userId)
+  d.presets[opt.id] = opt
+  await write(storage, root, userId, d)
+}
+
+export async function setDeckLimits(storage: VaultStorage, root: string, userId: string, nodeId: string, limits: LimitsOverride): Promise<void> {
+  const d = await read(storage, root, userId)
+  const cur = { ...(d.deckLimits[nodeId] ?? {}) }
+  if (limits.dailyNew === undefined) delete cur.dailyNew; else cur.dailyNew = limits.dailyNew
+  if (limits.dailyReview === undefined) delete cur.dailyReview; else cur.dailyReview = limits.dailyReview
+  if (Object.keys(cur).length === 0) delete d.deckLimits[nodeId]; else d.deckLimits[nodeId] = cur
+  await write(storage, root, userId, d)
+}
+
+export async function setTodayLimits(storage: VaultStorage, root: string, userId: string, nodeId: string, limits: LimitsOverride): Promise<void> {
+  const d = await read(storage, root, userId)
+  const today = todayStr()
+  const cur: TodayLimits = { ...(d.todayLimits[nodeId] ?? {}), date: today }
+  if (limits.dailyNew === undefined) delete cur.dailyNew; else cur.dailyNew = limits.dailyNew
+  if (limits.dailyReview === undefined) delete cur.dailyReview; else cur.dailyReview = limits.dailyReview
+  if (cur.dailyNew === undefined && cur.dailyReview === undefined) delete d.todayLimits[nodeId]
+  else d.todayLimits[nodeId] = cur
   await write(storage, root, userId, d)
 }
 
 export async function setDeckPaused(storage: VaultStorage, root: string, userId: string, nodeId: string, paused: boolean): Promise<void> {
   const d = await read(storage, root, userId)
-  const cur = d.options[nodeId]
-  if (cur) d.options[nodeId] = { ...cur, paused }
-  else d.options[nodeId] = { ...defaultDeckOption(), paused }
+  const set = new Set(d.pausedDecks)
+  if (paused) set.add(nodeId); else set.delete(nodeId)
+  d.pausedDecks = [...set]
   await write(storage, root, userId, d)
 }
 
@@ -132,23 +247,18 @@ export async function setCardOverride(storage: VaultStorage, root: string, userI
   await write(storage, root, userId, d)
 }
 
-/**
- * 计算某用户实际进入记忆队列的卡片：
- * 订阅分区（含子孙）下的全部卡片默认「正常记忆」；卡片可被单独标记「无需记忆」（override='out'）剔除。
- * 未订阅的分区，卡片即使旧数据里 inReview=true 也不进入——统一以订阅为准。
- */
-export function resolveReviewIds(
-  cardPartitions: Record<string, string | null>,
-  state: DeckStateFile,
-  tree: { nodes: { id: string; parent: string | null }[] },
-): Set<string> {
-  const states = computeSubStates(tree, state)
-  const result = new Set<string>()
-  for (const [id, p] of Object.entries(cardPartitions)) {
-    if (!p) continue
-    if (!states[p]?.effective) continue
-    if (state.cardOverrides[id] === 'out') continue
-    result.add(id)
-  }
-  return result
+/** 记录一次学习，用于每日上限计数 */
+export async function bumpDaily(storage: VaultStorage, root: string, userId: string, nodeId: string | null, kind: 'new' | 'review'): Promise<void> {
+  if (!nodeId) return
+  const d = ensureDailyReset(await read(storage, root, userId))
+  const c = d.daily.counts[nodeId] ?? { new: 0, review: 0 }
+  if (kind === 'new') c.new += 1; else c.review += 1
+  d.daily.counts[nodeId] = c
+  await write(storage, root, userId, d)
+}
+
+/** 某分区今日已学计数 */
+export function dailyCountOf(state: DeckStateFile, nodeId: string): { new: number; review: number } {
+  if (state.daily?.date !== todayStr()) return { new: 0, review: 0 }
+  return state.daily.counts[nodeId] ?? { new: 0, review: 0 }
 }

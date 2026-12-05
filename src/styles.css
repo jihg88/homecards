@@ -42,6 +42,8 @@ img { max-width: 100%; }
 .vault-path { color: var(--muted); font-size: 12px; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
 .vault-path.preview-badge { color: #92400e; background: #fef3c7; border: 1px solid #fcd34d; border-radius: 6px; padding: 3px 8px; font-size: 12px; max-width: none; }
 .topbar .spacer { flex: 1; }
+/* 桌面：次级按钮直接排在顶栏里（保持原有顺序） */
+.topbar-secondary { display: contents; }
 
 .btn {
   border: 1px solid var(--border); background: var(--panel); color: var(--text);
@@ -257,15 +259,29 @@ img { max-width: 100%; }
   /* 字体与点击目标自适应，避免手机上一片拥挤 */
   :root { font-size: 16px; }
   .topbar {
-    height: auto; min-height: 56px; flex: 0 0 auto; flex-wrap: wrap;
-    padding: 8px 10px; gap: 6px; row-gap: 8px;
+    height: auto; flex: 0 0 auto; flex-wrap: wrap;
+    padding: 8px 10px; gap: 8px; row-gap: 8px;
+    align-items: center;
   }
-  .logo { font-size: 16px; }
+  .logo { font-size: 16px; flex: 1 1 auto; }
   .logo small { display: none; }
-  .menu-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 46px; min-height: 44px; font-size: 22px; }
-  .topbar .btn { min-height: 38px; padding: 8px 11px; font-size: 13px; }
-  .topbar .spacer { flex-basis: 100%; height: 0; }
+  .menu-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; min-height: 42px; font-size: 22px; padding: 0; }
+  .topbar .spacer { display: none; }
   .vault-path { display: none; }
+  /* 次级按钮：独立一整行、等宽排列，不再挤成不均匀的两行 */
+  .topbar-secondary {
+    display: flex; flex: 1 0 100%; gap: 6px; order: 10;
+  }
+  .topbar-secondary .btn {
+    flex: 1 1 0; min-width: 0; min-height: 42px; padding: 0 6px;
+    font-size: 12.5px; white-space: nowrap; justify-content: center;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  /* 当前模式按钮：留在第一行右侧，突出显示 */
+  .topbar > .btn.accent {
+    flex: 0 0 auto; order: 2; min-height: 42px; font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center; padding: 0 14px;
+  }
 
   /* 侧栏改为抽屉：默认隐藏，点汉堡按钮滑出 */
   .sidebar {
@@ -346,6 +362,27 @@ img { max-width: 100%; }
   .app.focus-mode .topbar { min-height: 44px; padding: 6px 10px; }
   .app.focus-mode .review-card { min-height: 58vh; font-size: 18px; padding: 18px 14px; }
   .app.focus-mode .review-card img { max-height: 56vh; }
+}
+
+/* 学习方案面板（Anki 风格） */
+.modal.deck-options { width: 720px; max-width: 96vw; max-height: 90vh; display: flex; flex-direction: column; }
+.opt-subbar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.opt-preset-row { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.opt-preset-row select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; min-width: 160px; }
+.opt-body { overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+.opt-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: #fff; }
+.opt-card h3 { margin: 0 0 10px; font-size: 15px; color: #0f172a; }
+.opt-tabs { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.opt-tabs button { border: none; background: transparent; padding: 6px 10px; font-size: 13px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
+.opt-tabs button.on { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
+.opt-row { display: flex; align-items: center; gap: 12px; min-height: 38px; }
+.opt-label { flex: 1; font-size: 13px; color: #334155; }
+.opt-row input, .opt-row select { width: 170px; flex: 0 0 auto; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+.opt-actions { display: flex; gap: 8px; margin-top: 8px; }
+@media (max-width: 720px) {
+  .modal.deck-options { max-height: 94vh; }
+  .opt-row { flex-wrap: wrap; padding: 4px 0; }
+  .opt-row input, .opt-row select { width: 100%; }
 }
 
 /* 同步面板 */
@@ -431,3 +468,40 @@ img { max-width: 100%; }
 .pp-item .pp-arrow { color: var(--muted); font-size: 11px; }
 .pp-item.selected .pp-arrow { color: #fff; }
 .pp-picked { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 9px 12px; font-size: 13px; color: #15803d; margin-bottom: 8px; }
+
+/* ========== 手机端专项打磨（不追求与桌面完全一致，优先规整与易点） ========== */
+@media (max-width: 720px) {
+  /* 弹窗：接近全屏，底部按钮铺满，避免小屏按钮挤在一起 */
+  .modal { width: 96vw !important; max-width: 96vw; max-height: 92vh; }
+  .modal-foot { flex-wrap: wrap; gap: 8px; }
+  .modal-foot .btn { min-height: 42px; }
+  .modal-body { padding: 14px; }
+
+  /* 记忆模式：分区行两段式（名称一行 / 统计+操作一行），触控目标更大 */
+  .memory-row { gap: 8px; row-gap: 8px; padding: 10px 12px; }
+  .mem-arrow { min-width: 30px; min-height: 30px; font-size: 13px; }
+  .mem-name { font-size: 15px; line-height: 1.35; }
+  .mem-stats { gap: 6px; flex: 1 1 auto; }
+  .deck-badge { padding: 3px 8px; font-size: 12px; }
+  .memory-row .btn.sm { min-height: 38px; padding: 0 14px; }
+  .memory-row > .icon-btn { min-width: 38px; min-height: 38px; font-size: 16px; }
+
+  /* 快速学习条 */
+  .memory-quick { padding: 12px 14px; }
+  .btn.quick-study { min-height: 48px; font-size: 16px; }
+
+  /* 卡片列表：右侧操作按钮放大且对齐 */
+  .card-row .icon-btn { min-width: 34px; min-height: 34px; font-size: 16px; }
+  .card-row .fav, .card-row .fav.review { flex: 0 0 34px; min-height: 34px; }
+
+  /* 复习按钮：两列等宽，高度足够 */
+  .review-actions { gap: 10px; }
+  .rate-btn { min-height: 58px; font-size: 15px; }
+  .rate-btn small { font-size: 12px; }
+
+  /* 左侧分区行动作：手机上触屏没有 hover，常驻显示 */
+  .tree-row .tree-actions { display: flex; }
+  .tree-row .icon-btn, .tree-row .sub-btn { min-width: 32px; min-height: 32px; }
+  .tree-row { min-height: 44px; }
+  .sub-btn svg { width: 18px; height: 18px; }
+}
