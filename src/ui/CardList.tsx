@@ -36,6 +36,45 @@ function stripHtml(html: string): string {
   return (d.textContent || '').replace(/\s+/g, ' ').trim()
 }
 
+/** 内联 SVG 图标：部分手机 WebView 首次加载时 emoji 会显示为空白，改用矢量图更稳 */
+function StarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <path
+        d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"
+        fill="currentColor"
+      />
+    </svg>
+  )
+}
+
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+      <path d="M5 7h14M10 7V5.4h4V7m-7 0 .9 12.1c.05.6.55 1 1.15 1h5.9c.6 0 1.1-.4 1.15-1L17 7"
+        fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function ReviewIcon({ on }: { on: boolean }) {
+  if (on) {
+    return (
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M8.2 12.3l2.6 2.6 5-5.4" fill="none" stroke="currentColor" strokeWidth="1.8"
+          strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    )
+  }
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M6.2 17.8 17.8 6.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 export default function CardList({
   cards, allCards, tree, assetUrls, title, scopeLabel, onClearScope,
   onOpen, onToggleFavorite, onToggleReview, onEdit, onDelete, onBatchFavorite, onBatchReview, onBatchTag, onBatchDelete,
@@ -173,34 +212,38 @@ export default function CardList({
                 <button
                   className={`fav ${card.favorite ? 'on' : ''}`}
                   title={card.favorite ? '取消收藏' : '加入收藏'}
+                  aria-label="收藏"
                   onClick={(e) => { e.stopPropagation(); onToggleFavorite(card) }}
-                >{card.favorite ? '★' : '☆'}</button>
+                ><StarIcon /></button>
                 <button
-                  className={`fav review ${card.inReview ? 'on' : ''}`}
+                  className={`fav mem ${card.inReview ? 'on' : ''}`}
                   title={card.inReview ? '正常记忆（点击标记为无需记忆）' : '无需记忆（点击恢复正常记忆）'}
+                  aria-label="记忆开关"
                   onClick={(e) => { e.stopPropagation(); onToggleReview(card) }}
-                >{card.inReview ? '📚' : '🚫'}</button>
-                {thumb && <img className="card-thumb" src={thumb} alt="" />}
-                <div className="card-main">
-                  <div className="card-preview">{stripHtml(card.front) || '（空白卡片）'}</div>
-                  <div className="card-meta">
-                    <span>{partitionChain(tree, card.partition).join(' / ') || '未分区'}</span>
-                    <span>{card.type}</span>
-                    {(card.tags ?? []).map((t) => <span className="tag-chip" key={t}>#{t}</span>)}
-                    {card.sched.reps === 0 ? (
-                      <span className="meta-new">未学习</span>
-                    ) : card.sched.interval === 0 ? (
-                      <span style={{ color: '#b45309' }}><span className="due-dot" />学习中（今日）</span>
-                    ) : (
-                      <>
-                        {due && <span style={{ color: '#b45309' }}><span className="due-dot" />今日待复习</span>}
-                        <span>计划 {card.sched.due}</span>
-                      </>
-                    )}
+                ><ReviewIcon on={card.inReview} /></button>
+                <div className="card-body">
+                  {thumb && <img className="card-thumb" src={thumb} alt="" />}
+                  <div className="card-main">
+                    <div className="card-preview">{stripHtml(card.front) || '（空白卡片）'}</div>
+                    <div className="card-meta">
+                      <span>{partitionChain(tree, card.partition).join(' / ') || '未分区'}</span>
+                      <span>{card.type}</span>
+                      {(card.tags ?? []).map((t) => <span className="tag-chip" key={t}>#{t}</span>)}
+                      {card.sched.reps === 0 ? (
+                        <span className="meta-new">未学习</span>
+                      ) : card.sched.interval === 0 ? (
+                        <span style={{ color: '#b45309' }}><span className="due-dot" />学习中（今日）</span>
+                      ) : (
+                        <>
+                          {due && <span style={{ color: '#b45309' }}><span className="due-dot" />今日待复习</span>}
+                          <span>计划 {card.sched.due}</span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
-                <button className="btn sm" onClick={(e) => { e.stopPropagation(); onEdit(card) }}>编辑</button>
-                <button className="icon-btn" title="删除卡片" onClick={(e) => { e.stopPropagation(); deleteOne(card) }}>🗑</button>
+                <button className="btn sm act-edit" onClick={(e) => { e.stopPropagation(); onEdit(card) }}>编辑</button>
+                <button className="icon-btn del-btn" title="删除卡片" aria-label="删除" onClick={(e) => { e.stopPropagation(); deleteOne(card) }}><TrashIcon /></button>
               </div>
             )
           })}

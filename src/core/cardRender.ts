@@ -29,6 +29,20 @@ export function shouldAutoSwap(card: Card, setting?: AutoSwapSetting): boolean {
   return hashSeed(`${card.id}:${card.sched.reps}`) % 100 < percent
 }
 
+/**
+ * 临时复习是否交换正反：只针对单词类（word 牌型或带发音的正反卡），
+ * 不看复习次数（临时复习本来就没有学习曲线），按 id 稳定取 50%。
+ */
+export function shouldQuickSwap(card: Card, setting?: AutoSwapSetting): boolean {
+  if (!setting?.enabled) return false
+  if (card.transform && card.transform.swap !== undefined) return false
+  if (SELF_CONTAINED.has(card.type)) return false
+  if (card.type !== 'word' && !card.transform?.audio) return false
+  const percent = Math.max(0, Math.min(100, setting.percent))
+  if (percent === 0) return false
+  return hashSeed(`${card.id}:quick`) % 100 < percent
+}
+
 /** 文字挖空 {{词}} 与全文背诵（分句随机遮挡）变形 */
 function applyTextCloze(html: string, card: Card, revealed: boolean): string {
   const isRecite = card.type === 'recite'

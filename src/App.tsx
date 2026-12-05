@@ -24,6 +24,8 @@ import { useDialog } from './ui/Dialogs'
 import UserDialog from './ui/UserDialog'
 import MemoryView from './ui/MemoryView'
 import SyncPanel from './ui/SyncPanel'
+import { loadSyncConfig, triggerSync } from './storage/sync'
+import { usePullToSync } from './ui/usePullToSync'
 import type { UserInfo } from './storage/users'
 import type { DeckStateFile } from './storage/decks'
 import {
@@ -84,6 +86,8 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false)
   const [studyNode, setStudyNode] = useState<string | null>(null)
   const viewStack = useRef<View[]>([])
+  const [contentEl, setContentEl] = useState<HTMLElement | null>(null)
+  const [pulling, setPulling] = useState(false)
 
   const navigate = useCallback((next: View) => {
     setView((cur) => {
@@ -164,6 +168,23 @@ export default function App() {
     setUsers(await listUsers(storage, root))
     return { ...d, cards }
   }, [storage, userId])
+
+  // 手机下拉同步：只在预览/记忆页生效，滚动到顶部时才触发
+  const pullSync = useCallback(async () => {
+    if (!vaultPath || pulling) return
+    setPulling(true)
+    try {
+      await triggerSync(loadSyncConfig())
+      await reload(vaultPath)
+      notify('已触发同步')
+    } catch (e) {
+      notify(`同步失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setTimeout(() => setPulling(false), 900)
+    }
+  }, [vaultPath, pulling, reload, notify])
+
+  const pull = usePullToSync(contentEl, view === 'browse' || view === 'memory', pullSync)
 
   // Android 启动：固定目录，不弹选择；空目录则进入「等待同步」，绝不自动写空库（避免与电脑端产生冲突副本）
   const bootAndroid = useCallback(async () => {
@@ -1049,15 +1070,17 @@ export default function App() {
           </span>
         ) : (
           <>
-            <span className="vault-path" title={vaultPath}>📁 {vaultPath}</span>
-            {IS_ANDROID ? (
-              <button className="btn sm ghost" title="复制 Syncthing-Fork 需要填的文件夹路径" onClick={async () => {
-                try { await navigator.clipboard.writeText(vaultPath); notify('已复制目录路径') } catch { notify(vaultPath) }
-              }}>复制路径</button>
-            ) : (
+            <span className="vault-path desktop-only" title={vaultPath}>📁 {vaultPath}</span>
+            {/* 手机：同步放第一行（原「复制路径」的位置），路径与复制入口收进设置 */}
+            <button
+              className="btn sm sync-top mobile-only"
+              title="立即同步（也可在页面顶部下拉同步）"
+              onClick={() => setSyncOpen(true)}
+            >🔄 同步</button>
+            {!IS_ANDROID && (
               <>
-                <button className="btn sm ghost" title="在资源管理器中打开" onClick={() => storage.openFolder(vaultPath)}>打开</button>
-                <button className="btn sm ghost" onClick={chooseVault}>切换知识库</button>
+                <button className="btn sm ghost desktop-only" title="在资源管理器中打开" onClick={() => storage.openFolder(vaultPath)}>打开</button>
+                <button className="btn sm ghost desktop-only" onClick={chooseVault}>切换知识库</button>
               </>
             )}
           </>
@@ -1065,10 +1088,10 @@ export default function App() {
         <div className="spacer" />
         <div className="topbar-secondary">
           <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置</button>
-          <button className="btn sm" onClick={() => setUserOpen(true)}>
+          <button className="btn sm desktop-only" onClick={() => setUserOpen(true)}>
             👤 {users.find((u) => u.id === userId)?.name ?? '用户'}
           </button>
-          <button className="btn sm" onClick={() => setSyncOpen(true)} title="本地点对点同步">🔄 同步</button>
+          <button className="btn sm desktop-only" onClick={() => setSyncOpen(true)} title="本地点对点同步">🔄 同步</button>
           {view !== 'memory' && (
             <>
               <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
@@ -1101,7 +1124,15 @@ export default function App() {
           onToggleSubscribe={doToggleSubscribe}
         />}
 
-        <main className="content">
+        <main className="content" ref={setContentEl}>
+          {(view === 'browse' || view === 'memory') && (
+            <div
+              className={`pull-hint ${pull.distance > 0 || pulling ? 'show' : ''} ${pull.ready ? 'ready' : ''}`}
+              style={{ transform: `translate(-50%, ${pulling ? 40 : pull.distance}px)` }}
+            >
+              {pulling ? '正在同步…' : pull.ready ? '松开立即同步' : '↓ 下拉同步'}
+            </div>
+          )}
           {view === 'memory' && (
             <MemoryView
               tree={data.tree}
@@ -1177,7 +1208,7 @@ export default function App() {
             />
           )}
           {view === 'quick' && (
-            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onExit={goBack} restore={quickRestore} />
+            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onExit={goBack} restore={quickRestore} autoSwap={data.settings.autoSwap} />
           )}
           {view === 'mobile' && (
             <MobileCapture
@@ -1260,6 +1291,16 @@ export default function App() {
           cards={data.cards}
           onSaveSettings={saveSettingsNow}
           onClose={() => setSettingsOpen(false)}
+          userName={users.find((u) => u.id === userId)?.name}
+          vaultPath={vaultPath ?? undefined}
+          isAndroid={IS_ANDROID}
+          onOpenUsers={() => { setSettingsOpen(false); setUserOpen(true) }}
+          onOpenSync={() => { setSettingsOpen(false); setSyncOpen(true) }}
+          onCopyPath={() => {
+            void (async () => {
+              try { await navigator.clipboard.writeText(vaultPath ?? ''); notify('已复制知识库路径') } catch { notify(vaultPath ?? '') }
+            })()
+          }}
         />
       )}
       {detailCard && (

@@ -8,9 +8,18 @@ interface Props {
   cards: Card[]
   onSaveSettings: (s: Settings) => void
   onClose: () => void
+  userName?: string
+  vaultPath?: string
+  isAndroid?: boolean
+  onOpenUsers?: () => void
+  onOpenSync?: () => void
+  onCopyPath?: () => void
 }
 
-export default function SettingsPanel({ settings, logs, cards, onSaveSettings, onClose }: Props) {
+export default function SettingsPanel({
+  settings, logs, cards, onSaveSettings, onClose,
+  userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onCopyPath,
+}: Props) {
   const [tab, setTab] = useState<'settings' | 'stats'>('settings')
   const [draft, setDraft] = useState<Settings>({ ...settings })
 
@@ -51,6 +60,29 @@ export default function SettingsPanel({ settings, logs, cards, onSaveSettings, o
 
           {tab === 'settings' ? (
             <>
+              <div className="field-label" style={{ marginTop: 0 }}>账户与知识库</div>
+              <div className="settings-row">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="desc" style={{ marginBottom: 2 }}>当前用户</div>
+                  <b>{userName ?? '默认用户'}</b>
+                  {vaultPath && (
+                    <div className="desc" style={{ marginTop: 6, wordBreak: 'break-all' }}>{vaultPath}</div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  {onOpenUsers && <button className="btn sm" onClick={onOpenUsers}>切换用户</button>}
+                  {onOpenSync && <button className="btn sm" onClick={onOpenSync}>同步设置</button>}
+                  {onCopyPath && vaultPath && (
+                    <button className="btn sm" onClick={onCopyPath}>复制路径</button>
+                  )}
+                </div>
+              </div>
+              {isAndroid && (
+                <p className="hint" style={{ marginTop: 0 }}>
+                  手机端知识库固定为 <code>/storage/emulated/0/HomeCards/vault</code>，Syncthing-Fork 里把共享文件夹路径填成这一串即可。页面顶部下拉也能触发同步。
+                </p>
+              )}
+              <div className="field-label">学习与记忆</div>
               <div className="settings-row">
                 <div>
                   <label className="checkbox">

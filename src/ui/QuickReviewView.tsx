@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
-import type { Card } from '../core/model'
+import { useEffect, useMemo, useState } from 'react'
+import type { AutoSwapSetting, Card } from '../core/model'
 import { shuffle } from '../core/shuffle'
-import { resolveHtml } from '../storage/vault'
-import { renderFace } from '../core/cardRender'
+import { resolveAudio, resolveHtml } from '../storage/vault'
+import { renderFace, shouldQuickSwap } from '../core/cardRender'
+import { useWordAudio } from './useWordAudio'
 
 const SESSION_KEY = 'hc:quickSession'
 
@@ -31,6 +32,7 @@ interface Props {
   assetUrls: Record<string, string>
   onExit: () => void
   restore?: boolean
+  autoSwap?: AutoSwapSetting
 }
 
 function pickNext(pool: Card[], skipped: Set<string>): Card | null {
@@ -41,7 +43,7 @@ function pickNext(pool: Card[], skipped: Set<string>): Card | null {
 }
 
 /** 临时复习：从选定范围复制牌库，随机抽卡；过=本轮跳过，掌握=移出牌库，直到牌库为空 */
-export default function QuickReviewView({ cards, assetUrls, onExit, restore }: Props) {
+export default function QuickReviewView({ cards, assetUrls, onExit, restore, autoSwap }: Props) {
   const saved = restore ? loadQuickSession() : null
   const [pool, setPool] = useState<Card[]>(() => {
     if (saved) {
@@ -63,6 +65,9 @@ export default function QuickReviewView({ cards, assetUrls, onExit, restore }: P
   const [passed, setPassed] = useState(saved?.passed ?? 0)
   const [mastered, setMastered] = useState(saved?.mastered ?? 0)
 
+  // 临时复习：单词类 50% 概率正反交换（音频仍绑定字母面）
+  const swapped = useMemo(() => (current ? shouldQuickSwap(current, autoSwap) : false), [current, autoSwap])
+
   // 保存/恢复进度：中途退出后可从预览页继续
   useEffect(() => {
     const data: QuickSession = {
@@ -81,9 +86,12 @@ export default function QuickReviewView({ cards, assetUrls, onExit, restore }: P
 
   const html = (key: string) => ({
     __html: current && (key === 'front' || key === 'back')
-      ? renderFace(current[key] as string || '', current, key as 'front' | 'back', showBack, assetUrls)
+      ? renderFace(current[key === 'front' && swapped ? 'back' : key === 'back' && swapped ? 'front' : key] as string || '', current, key as 'front' | 'back', showBack, assetUrls)
       : resolveHtml((current?.[key as keyof Card] as string) || '', assetUrls),
   })
+
+  const hasAudio = Boolean(current && resolveAudio(current.transform?.audio, assetUrls))
+  const playAudio = useWordAudio(current ?? undefined, assetUrls, swapped, showBack)
 
   const handlePass = () => {
     if (!current) return
@@ -125,11 +133,19 @@ export default function QuickReviewView({ cards, assetUrls, onExit, restore }: P
         <span className="crumb">临时复习</span>
         <span className="substat">牌库剩余 {pool.length} 张 · 第 {round} 轮 · 过 {passed} / 掌握 {mastered}</span>
         <div className="spacer" />
+        {hasAudio && (
+          <button className="btn sm" title="重播发音" onClick={playAudio}>🔊 发音</button>
+        )}
         <button className="btn" onClick={onExit}>结束</button>
       </div>
       <div className="progress"><div style={{ width: `${((cards.length - pool.length) / cards.length) * 100}%` }} /></div>
       <div className="review-card">
         <div className="face" dangerouslySetInnerHTML={html('front')} />
+        {hasAudio && (
+          <button className="audio-btn" title="重播发音" onClick={(e) => { e.stopPropagation(); playAudio() }}>
+            <span className="audio-icon">🔊</span> 播放发音
+          </button>
+        )}
         {showBack && (
           <>
             <div className="face-divider" style={{ width: '100%' }} />

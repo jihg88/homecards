@@ -39,6 +39,20 @@ public class VaultPlugin extends Plugin {
         return f.isAbsolute() ? f : new File(root(), path);
     }
 
+    /**
+     * 在资源目录放 .nomedia，阻止系统相册/媒体库把卡片图片（webp/png）当成照片索引，
+     * 否则用户相册会被知识库图片塞满。Syncthing 会把这个空文件一起同步，无副作用。
+     */
+    private void ensureNoMedia() {
+        try {
+            File assets = new File(root(), "assets");
+            if (!assets.exists()) assets.mkdirs();
+            File mark = new File(assets, ".nomedia");
+            if (!mark.exists()) mark.createNewFile();
+        } catch (Exception ignored) {
+        }
+    }
+
     private boolean check(PluginCall call) {
         if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
             call.reject("需要「所有文件访问权限」：请在系统设置里为 HomeCards 开启，然后完全退出并重新打开应用");
@@ -79,6 +93,7 @@ public class VaultPlugin extends Plugin {
         }
         JSObject o = new JSObject();
         o.put("path", r.getAbsolutePath());
+        ensureNoMedia();
         call.resolve(o);
     }
 
@@ -100,6 +115,7 @@ public class VaultPlugin extends Plugin {
     public void getVaultPath(PluginCall call) {
         JSObject o = new JSObject();
         o.put("path", root().getAbsolutePath());
+        ensureNoMedia();
         call.resolve(o);
     }
 
@@ -222,6 +238,7 @@ public class VaultPlugin extends Plugin {
             try (FileOutputStream out = new FileOutputStream(f, false)) {
                 out.write(Base64.decode(b64, Base64.DEFAULT));
             }
+            if (p.startsWith("assets/")) ensureNoMedia();
             call.resolve();
         } catch (Exception e) {
             call.reject("写入失败: " + e.getMessage());

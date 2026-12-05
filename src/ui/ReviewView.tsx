@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { AutoSwapSetting, Card, DeckOption, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
 import { resolveAudio, resolveHtml } from '../storage/vault'
 import { renderFace, shouldAutoSwap } from '../core/cardRender'
+import { useWordAudio } from './useWordAudio'
 import Lightbox from './Lightbox'
 
 interface Props {
@@ -29,22 +30,8 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
   // 自动正反交换：复习若干次后按概率交换（音频绑定正面字母面，交换后不自动播）
   const swapped = useMemo(() => (card ? shouldAutoSwap(card, autoSwap) : false), [card, autoSwap])
 
-  // 单词卡：进入卡片自动播放发音；交换正反后不自动播放；切卡时停止上一段
-  const audioRef = useRef<HTMLAudioElement | null>(null)
-  const playAudio = () => {
-    const src = resolveAudio(card?.transform?.audio, assetUrls)
-    if (!src) return
-    audioRef.current?.pause()
-    const a = new Audio(src)
-    audioRef.current = a
-    a.play().catch(() => {})
-  }
-  useEffect(() => {
-    if (!swapped) playAudio()
-    else audioRef.current?.pause()
-    return () => { audioRef.current?.pause() }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card?.id, swapped])
+  // 单词卡发音：正常显示英文面时自动播；交换后只在翻出英文（显示背面）时自动播
+  const playAudio = useWordAudio(card, assetUrls, swapped, showBack)
 
   if (queue.length === 0) {
     return (

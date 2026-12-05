@@ -43,9 +43,13 @@ interface Props {
 
 interface Row { node: TreeNode; depth: number }
 
-function buildRows(tree: Tree, parentId: string | null, depth: number): Row[] {
+function buildRows(tree: Tree, parentId: string | null, depth: number, expanded: Set<string> | null): Row[] {
   const children = sortedNodes(tree).filter((n) => (n.parent ?? null) === parentId)
-  return children.flatMap((n) => [{ node: n, depth }, ...buildRows(tree, n.id, depth + 1)])
+  return children.flatMap((n) => {
+    // expanded 为 null 表示搜索态：展开全部命中路径
+    const kids = expanded === null || expanded.has(n.id) ? buildRows(tree, n.id, depth + 1, expanded) : []
+    return [{ node: n, depth }, ...kids]
+  })
 }
 
 export default function DeckTree({
@@ -76,7 +80,7 @@ export default function DeckTree({
       }
     }
   }
-  const rows = buildRows(tree, null, 0).filter((r) => !q || visibleIds.has(r.node.id))
+  const rows = buildRows(tree, null, 0, q ? null : expanded).filter((r) => !q || visibleIds.has(r.node.id))
 
   const toggle = (id: string) => {
     setExpanded((prev) => {
@@ -139,7 +143,7 @@ export default function DeckTree({
         {!q && (
           <div
             className={`tree-row ${selectedId === null ? 'active' : ''} ${filterActive ? 'filter-active' : ''}`}
-            onClick={() => onSelect(null)}
+            onClick={() => { onSelect(null); onCloseMobile?.() }}
             onDoubleClick={() => onForceSelect(null)}
           >
             <span className="tree-arrow" />
@@ -156,7 +160,7 @@ export default function DeckTree({
               key={node.id}
               className={`tree-row ${selectedId === node.id ? 'active' : ''} ${filterActive ? 'filter-active' : ''}`}
               style={{ paddingLeft: 6 + depth * 17 }}
-              onClick={() => onSelect(node.id)}
+              onClick={() => { onSelect(node.id); onCloseMobile?.() }}
               onDoubleClick={() => onForceSelect(node.id)}
               title={filterActive ? '单击不切换；双击或点「跳转」可强制切换并清除筛选' : node.name}
             >
