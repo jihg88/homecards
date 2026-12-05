@@ -1,0 +1,218 @@
+package com.homecards.app;
+
+import android.os.Build;
+import android.os.Environment;
+import android.util.Base64;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONArray;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+/**
+ * Android 真实文件夹存储：把知识库写到公共存储 HomeCards/vault，
+ * 这样 Syncthing-Fork 才能与电脑端 D:\homeCard\vault 互相同步。
+ * 前端通过 window.homeCardsAPI 调用，接口与 Electron 桥接一致。
+ */
+@CapacitorPlugin(name = "Vault")
+public class VaultPlugin extends Plugin {
+
+    private File root() {
+        return new File(Environment.getExternalStorageDirectory(), "HomeCards/vault");
+    }
+
+    private File file(String path) {
+        File f = new File(path);
+        return f.isAbsolute() ? f : new File(root(), path);
+    }
+
+    private boolean check(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+            call.reject("需要「所有文件访问权限」：请在系统设置里为 HomeCards 开启，然后完全退出并重新打开应用");
+            return false;
+        }
+        return true;
+    }
+
+    private byte[] bytes(File f) throws Exception {
+        try (FileInputStream in = new FileInputStream(f); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    private void mkdirs(File f) {
+        File p = f.getParentFile();
+        if (p != null) p.mkdirs();
+    }
+
+    private void del(File f) {
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) for (File k : kids) del(k);
+        }
+        f.delete();
+    }
+
+    @PluginMethod
+    public void selectVault(PluginCall call) {
+        if (!check(call)) return;
+        File r = root();
+        if (!r.exists() && !r.mkdirs()) {
+            call.reject("无法创建目录: " + r.getAbsolutePath());
+            return;
+        }
+        JSObject o = new JSObject();
+        o.put("path", r.getAbsolutePath());
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void getVaultPath(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("path", root().getAbsolutePath());
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void setVaultPath(PluginCall call) {
+        // 手机端固定使用公共目录，不提供自定义路径
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void list(PluginCall call) {
+        if (!check(call)) return;
+        String dir = call.getString("dir");
+        if (dir == null) { call.reject("缺少 dir"); return; }
+        String[] names = file(dir).list();
+        JSONArray arr = new JSONArray();
+        if (names != null) {
+            Arrays.sort(names);
+            for (String n : names) arr.put(n);
+        }
+        JSObject o = new JSObject();
+        o.put("items", arr);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void read(PluginCall call) {
+        if (!check(call)) return;
+        String p = call.getString("path");
+        if (p == null) { call.reject("缺少 path"); return; }
+        try {
+            File f = file(p);
+            if (!f.exists()) { call.reject("文件不存在: " + p); return; }
+            JSObject o = new JSObject();
+            o.put("value", new String(bytes(f), StandardCharsets.UTF_8));
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("读取失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void write(PluginCall call) {
+        if (!check(call)) return;
+        String p = call.getString("path"), data = call.getString("data");
+        if (p == null || data == null) { call.reject("缺少 path/data"); return; }
+        try {
+            File f = file(p);
+            mkdirs(f);
+            try (FileOutputStream out = new FileOutputStream(f, false)) {
+                out.write(data.getBytes(StandardCharsets.UTF_8));
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("写入失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void append(PluginCall call) {
+        if (!check(call)) return;
+        String p = call.getString("path"), line = call.getString("line");
+        if (p == null || line == null) { call.reject("缺少 path/line"); return; }
+        try {
+            File f = file(p);
+            mkdirs(f);
+            String old = f.exists() ? new String(bytes(f), StandardCharsets.UTF_8) : "";
+            String sep = (!old.isEmpty() && !old.endsWith("\n")) ? "\n" : "";
+            try (FileOutputStream out = new FileOutputStream(f, false)) {
+                out.write((old + sep + line + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("追加失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void exists(PluginCall call) {
+        if (!check(call)) return;
+        String p = call.getString("path");
+        JSObject o = new JSObject();
+        o.put("exists", p != null && file(p).exists());
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void remove(PluginCall call) {
+        if (!check(call)) return;
+        String p = call.getString("path");
+        if (p == null) { call.reject("缺少 path"); return; }
+        del(file(p));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void readBinary(PluginCall call) {
+        if (!check(call)) return;
+        String p = call.getString("path");
+        if (p == null) { call.reject("缺少 path"); return; }
+        try {
+            File f = file(p);
+            if (!f.exists()) { call.reject("文件不存在: " + p); return; }
+            JSObject o = new JSObject();
+            o.put("value", Base64.encodeToString(bytes(f), Base64.DEFAULT));
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("读取失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void writeBinary(PluginCall call) {
+        if (!check(call)) return;
+        String p = call.getString("path"), b64 = call.getString("base64");
+        if (p == null || b64 == null) { call.reject("缺少 path/base64"); return; }
+        try {
+            File f = file(p);
+            mkdirs(f);
+            try (FileOutputStream out = new FileOutputStream(f, false)) {
+                out.write(Base64.decode(b64, Base64.DEFAULT));
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("写入失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void openFolder(PluginCall call) {
+        call.resolve();
+    }
+}

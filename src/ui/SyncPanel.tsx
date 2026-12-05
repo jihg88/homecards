@@ -13,6 +13,8 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
   const [status, setStatus] = useState<Awaited<ReturnType<typeof syncStatus>> | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  // 防呆：设备 ID 是 8 段 Base32（形如 XXXXXXX-XXXXXXX-...），API Key 是随机字符串
+  const looksLikeDeviceId = /^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/i.test(cfg.apiKey.replace(/\s/g, ''))
 
   const refresh = useCallback(async () => {
     setStatus(await syncStatus(cfg))
@@ -91,6 +93,12 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
               />
             </label>
           </div>
+          {looksLikeDeviceId && (
+            <p className="hint" style={{ color: '#c2410c', fontWeight: 600, marginTop: 0 }}>
+              ⚠ 这一串是「设备 ID」，不是 API Key！设备 ID 只在 Syncthing 里添加设备时用；
+              这里要填的是 Syncthing 网页「操作 → 显示 API 密钥」里那串随机字符（没有连字符）。
+            </p>
+          )}
           <p className="hint" style={{ marginTop: 0 }}>
             <code>127.0.0.1</code> 是每台设备「自己访问自己」的回环地址：App 通过它控制本机 Syncthing，
             不是设备间传数据的地址，所以不用改成局域网 IP，也不影响远程同步。真正的跨设备传输由 Syncthing 用设备 ID 自己完成。
@@ -101,7 +109,7 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
             <ol>
               <li>电脑运行项目里的「5-配置Syncthing.bat」，生成的 <code>syncthing-info.txt</code> 里有<b>电脑设备 ID</b> 和电脑的 API Key。</li>
               <li>手机安装 <b>Syncthing-Fork</b> → 「设备」→ 添加远程设备 → 粘贴/扫码电脑设备 ID；电脑网页 <code>http://127.0.0.1:8384</code> 会弹出新设备 → 点接受。<b>这一步用的是设备 ID，不是 API Key。</b></li>
-              <li>电脑网页把「HomeCards 知识库」共享给手机；手机上接受共享，路径选 App 的知识库目录（建议内部存储根目录的 <code>vault</code>）。</li>
+              <li>电脑网页把「HomeCards 知识库」共享给手机；手机 Syncthing-Fork 会弹出「新文件夹」→ 点接受，路径填 <code>/storage/emulated/0/HomeCards/vault</code>（即内部存储根目录下的 HomeCards/vault，手机 App 也固定用这个目录）。文件夹 ID 保持 <code>homecards</code>。</li>
               <li>各设备填<b>自己</b>的 API Key：电脑填上面那个；手机在 Syncthing-Fork 的「☰ → 设置 → Syncthing 选项 → Syncthing API key」点一下复制。服务地址两端都保持默认 <code>127.0.0.1:8384</code>。</li>
               <li>两端都点「刷新状态」确认「已连接 1 台设备」，之后点「立即同步」即可。</li>
             </ol>

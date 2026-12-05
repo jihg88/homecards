@@ -32,6 +32,9 @@ async function api<T>(cfg: SyncConfig, path: string, method: 'GET' | 'POST' = 'G
     method,
     headers: { 'X-API-Key': cfg.apiKey },
   })
+  if (res.status === 403) {
+    throw new Error('403：API Key 不正确。注意「设备 ID」不是 API Key —— 请到 Syncthing 网页「操作 → 显示 API 密钥」复制本机那一串随机字符')
+  }
   if (!res.ok) throw new Error(`Syncthing ${res.status}：请确认已启动且 API Key 正确`)
   const text = await res.text()
   return (text ? JSON.parse(text) : {}) as T
