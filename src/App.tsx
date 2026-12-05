@@ -902,7 +902,9 @@ export default function App() {
     if (!ok) return
     const sched = defaultSched()
     for (const c of cards) {
-      await storage.write(join(vaultPath, 'cards', `${c.id}.json`), JSON.stringify({ ...c, sched }, null, 2))
+      // 只重置调度，明确保留 order（手动排序全局共用，不随用户清空记录而丢）
+      const { sched: _omit, ...rest } = c
+      await storage.write(join(vaultPath, 'cards', `${c.id}.json`), JSON.stringify({ ...rest, sched }, null, 2))
     }
     await bulkResetUserSched(storage, vaultPath, userId, Object.fromEntries(cards.map((c) => [c.id, sched])))
     await clearCardOverrides(storage, vaultPath, userId, cards.map((c) => c.id))
@@ -1078,6 +1080,7 @@ export default function App() {
               onOpenDetail={setDetailCard}
               memoryMode={studyNode !== null}
               optionForCard={optionForCard}
+              autoSwap={data.settings.autoSwap}
             />
           )}
           {view === 'quick' && (

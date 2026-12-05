@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import type { Card, DeckOption, Rating } from '../core/model'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { AutoSwapSetting, Card, DeckOption, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
 import { resolveAudio, resolveHtml } from '../storage/vault'
-import { renderFace } from '../core/cardRender'
+import { renderFace, shouldAutoSwap } from '../core/cardRender'
 import Lightbox from './Lightbox'
 
 interface Props {
@@ -15,17 +15,21 @@ interface Props {
   onOpenDetail?: (card: Card) => void
   memoryMode?: boolean
   optionForCard?: (card: Card) => DeckOption | undefined
+  autoSwap?: AutoSwapSetting
 }
 
 const RATINGS: Rating[] = ['pass', 'uncertain', 'sure', 'mastered']
 
-export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard }: Props) {
+export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard, autoSwap }: Props) {
   const [index, setIndex] = useState(0)
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const card = queue[index]
 
-  // 单词卡：进入卡片自动播放发音；切卡时停止上一段
+  // 自动正反交换：复习若干次后按概率交换（音频绑定正面字母面，交换后不自动播）
+  const swapped = useMemo(() => (card ? shouldAutoSwap(card, autoSwap) : false), [card, autoSwap])
+
+  // 单词卡：进入卡片自动播放发音；交换正反后不自动播放；切卡时停止上一段
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const playAudio = () => {
     const src = resolveAudio(card?.transform?.audio, assetUrls)
@@ -36,10 +40,11 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
     a.play().catch(() => {})
   }
   useEffect(() => {
-    playAudio()
+    if (!swapped) playAudio()
+    else audioRef.current?.pause()
     return () => { audioRef.current?.pause() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card?.id])
+  }, [card?.id, swapped])
 
   if (queue.length === 0) {
     return (
@@ -65,9 +70,11 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
   // 挖空/全文背诵是"自我包含"的卡：只需正面，显示背面仅揭示答案
   const selfContained = card.type === 'cloze' || card.type === 'recite'
 
-  const faceHtml = (side: 'front' | 'back') => ({
-    __html: renderFace((card[side] as string) || '', card, side, showBack, assetUrls),
-  })
+  const faceHtml = (side: 'front' | 'back') => {
+    // 交换后：正面显示原背面、背面显示原正面（仅正反牌型，挖空/背诵/涂鸦不参与）
+    const srcSide: 'front' | 'back' = swapped ? (side === 'front' ? 'back' : 'front') : side
+    return { __html: renderFace((card[srcSide] as string) || '', card, side, showBack, assetUrls) }
+  }
 
   const rate = (rating: Rating) => {
     onRate(card, rating)

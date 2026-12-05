@@ -99,7 +99,7 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
               <li>电脑端把知识库文件夹共享给手机，手机端接受并选择同一目录（建议手机存到 <code>Android/data/.../vault</code> 或内部存储根目录）。</li>
               <li>在下面填入两端 Syncthing 的 API Key（Web 界面 → 操作 → 显示 API 密钥），即可在本 App 点「立即同步」。</li>
             </ol>
-            <p className="hint">首次配对后，以后 Syncthing 会自动后台同步；App 里的按钮用于手动触发和查看状态。未来接家庭 NAS 时，只需把 NAS 加为第三个设备，这套设置不用改。</p>
+            <p className="hint">首次配对后，以后 Syncthing 会自动后台同步；App 里的按钮用于手动触发和查看状态。<b>设备数量没有限制</b>——自己的手机、电脑、孩子手机，以后再加 NAS 或更多安卓设备都可以。未来接家庭 NAS 时，只需把 NAS 加为第三个设备，这套设置不用改。</p>
           </div>
           {msg && <p className="hint" style={{ color: 'var(--primary)' }}>{msg}</p>}
         </div>

@@ -1,6 +1,6 @@
 // vault 读写助手：初始化、加载、保存
 import type { Card, NoteTypes, ReviewLog, Settings, Tree } from '../core/model'
-import { DEFAULT_SETTINGS, defaultSched } from '../core/model'
+import { DEFAULT_AUTO_SWAP, DEFAULT_SETTINGS, defaultSched } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
 import {
   appendUserReview, dropUserCardState, loadUserReviewLogs, loadUserStates, migrateDefaultUser, saveUserCardState,
@@ -210,7 +210,13 @@ export function resolveHtml(html: string, assetUrls: Record<string, string>): st
 
 export async function loadSettings(storage: VaultStorage, root: string): Promise<Settings> {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(await storage.read(join(root, 'settings.json'))) as Partial<Settings> }
+    const raw = JSON.parse(await storage.read(join(root, 'settings.json'))) as Partial<Settings>
+    // autoSwap 是后加字段，旧库可能缺失或字段不全，逐项补默认
+    return {
+      ...DEFAULT_SETTINGS,
+      ...raw,
+      autoSwap: { ...DEFAULT_AUTO_SWAP, ...(raw.autoSwap ?? {}) },
+    }
   } catch {
     return { ...DEFAULT_SETTINGS }
   }

@@ -132,6 +132,41 @@ export default function SettingsPanel({ settings, logs, cards, onSaveSettings, o
                   />
                 </div>
               </div>
+              <div className="settings-row">
+                <div>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={draft.autoSwap?.enabled ?? false}
+                      onChange={(e) => setDraft({ ...draft, autoSwap: { ...draft.autoSwap, enabled: e.target.checked } })}
+                    />
+                    复习时自动交换正反
+                  </label>
+                  <div className="desc">单词等正反牌型复习若干次后，按概率随机把正反面交换显示（如正面显示中文、背面显示英文）。音频绑定正面字母面，交换后不自动播放。</div>
+                  {draft.autoSwap?.enabled && (
+                    <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', marginTop: 10 }}>
+                      <div>
+                        <div className="desc" style={{ marginBottom: 4 }}>复习多少次后开始</div>
+                        <input
+                          type="number" min="0" max="99"
+                          value={draft.autoSwap.afterReviews ?? 0}
+                          onChange={(e) => setDraft({ ...draft, autoSwap: { ...draft.autoSwap, afterReviews: Math.max(0, Number(e.target.value) || 0) } })}
+                          style={{ padding: 6, width: 80 }}
+                        />
+                      </div>
+                      <div>
+                        <div className="desc" style={{ marginBottom: 4 }}>交换概率（%）</div>
+                        <input
+                          type="number" min="0" max="100"
+                          value={draft.autoSwap.percent ?? 50}
+                          onChange={(e) => setDraft({ ...draft, autoSwap: { ...draft.autoSwap, percent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } })}
+                          style={{ padding: 6, width: 80 }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </>
           ) : (
             <>

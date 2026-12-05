@@ -134,6 +134,21 @@ export interface NoteTypes {
   types: NoteType[]
 }
 
+/** 复习时自动正反交换：新学分正常显示，复习若干次后按概率随机交换 */
+export interface AutoSwapSetting {
+  enabled: boolean
+  afterReviews: number   // 复习次数达到该值后开始随机（0 = 从第一次复习起）
+  percent: number        // 交换概率 0-100
+  typeIds: string[]      // 生效牌型；留空 = 除挖空/背诵外的全部牌型
+}
+
+export const DEFAULT_AUTO_SWAP: AutoSwapSetting = {
+  enabled: true,
+  afterReviews: 3,
+  percent: 50,
+  typeIds: ['word'],
+}
+
 export interface Settings {
   version: number
   favoriteSyncsReview: boolean // 收藏时自动加入背诵牌组
@@ -142,6 +157,7 @@ export interface Settings {
   imageMaxEdge: number         // 图片压缩最长边；0 = 不压缩原图
   uiFontSize: number           // 应用字体大小；0 = 跟随默认（桌面14/手机16）
   defaultView: 'browse' | 'memory'  // 默认主页：预览 / 记忆
+  autoSwap: AutoSwapSetting    // 复习时自动交换正反
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -152,6 +168,7 @@ export const DEFAULT_SETTINGS: Settings = {
   imageMaxEdge: 720,
   uiFontSize: 0,
   defaultView: 'browse',
+  autoSwap: DEFAULT_AUTO_SWAP,
 }
 
 export interface ReviewLog {

@@ -1,12 +1,32 @@
-import type { Card } from './model'
+import type { AutoSwapSetting, Card } from './model'
 import { resolveHtml } from '../storage/vault'
 
 const CLOZE_RE = /\{\{([^{}]+)\}\}/g
+
+/** 只靠自身内容成题的牌型，不参与正反交换 */
+const SELF_CONTAINED = new Set(['cloze', 'recite', 'doodle'])
 
 function hashSeed(s: string): number {
   let h = 2166136261
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) }
   return Math.abs(h)
+}
+
+/**
+ * 决定本次复习是否把正反面交换。
+ * 同一张卡在同一个复习次数下结果稳定（不会刷新就变），复习一次后可能翻面。
+ * 单卡显式设置 transform.swap 优先（false 也算显式关闭）。
+ */
+export function shouldAutoSwap(card: Card, setting?: AutoSwapSetting): boolean {
+  if (!setting?.enabled) return false
+  if (card.transform && card.transform.swap !== undefined) return false
+  if (SELF_CONTAINED.has(card.type)) return false
+  const pool = setting.typeIds ?? []
+  if (pool.length > 0 && !pool.includes(card.type)) return false
+  if (card.sched.reps < Math.max(0, setting.afterReviews)) return false
+  const percent = Math.max(0, Math.min(100, setting.percent))
+  if (percent === 0) return false
+  return hashSeed(`${card.id}:${card.sched.reps}`) % 100 < percent
 }
 
 /** 文字挖空 {{词}} 与全文背诵（分句随机遮挡）变形 */
