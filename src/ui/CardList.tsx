@@ -4,9 +4,16 @@ import { isDue, partitionChain } from '../core/filter'
 import { todayStr } from '../core/model'
 import { useDialog } from './Dialogs'
 
+export type SortMode = 'manual' | 'nameAll' | 'createdAll' | 'nameLevel' | 'createdLevel'
+
 interface Props {
   cards: Card[]
   allCards: Card[]
+  sortMode?: SortMode
+  onSortMode?: (m: SortMode) => void
+  onReorder?: (partitionId: string, orderedIds: string[]) => void
+  hasQuickSession?: boolean
+  onResumeQuick?: () => void
   tree: Tree
   assetUrls: Record<string, string>
   title: string
@@ -32,13 +39,16 @@ function stripHtml(html: string): string {
 export default function CardList({
   cards, allCards, tree, assetUrls, title, scopeLabel, onClearScope,
   onOpen, onToggleFavorite, onToggleReview, onEdit, onDelete, onBatchFavorite, onBatchReview, onBatchTag, onBatchDelete,
+  sortMode = 'manual', onSortMode, onReorder, hasQuickSession, onResumeQuick,
 }: Props) {
   const dialog = useDialog()
   const [batch, setBatch] = useState(false)
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [tagInput, setTagInput] = useState('')
+  const [dragId, setDragId] = useState<string | null>(null)
   const today = todayStr()
-  const dueCount = cards.filter((c) => isDue(c, today)).length
+  const dueCount = cards.filter((c) => c.sched.reps > 0 && isDue(c, today)).length
+  const canDrag = sortMode === 'manual' && !batch && Boolean(onReorder)
 
   const toggleCheck = (id: string) => {
     setChecked((prev) => {
@@ -63,6 +73,21 @@ export default function CardList({
     if (ok) onDelete(card)
   }
 
+  /** 拖动排序：只在同一分区内生效，保存该分区的新顺序 */
+  const handleDrop = (target: Card) => {
+    if (!dragId || !onReorder || dragId === target.id || !target.partition) { setDragId(null); return }
+    const dragged = cards.find((c) => c.id === dragId)
+    if (!dragged || dragged.partition !== target.partition) { setDragId(null); return }
+    const group = cards.filter((c) => c.partition === target.partition).map((c) => c.id)
+    const from = group.indexOf(dragId)
+    const to = group.indexOf(target.id)
+    if (from < 0 || to < 0) { setDragId(null); return }
+    group.splice(from, 1)
+    group.splice(to, 0, dragId)
+    onReorder(target.partition, group)
+    setDragId(null)
+  }
+
   return (
     <div>
       <div className="content-head">
@@ -70,6 +95,18 @@ export default function CardList({
         <span className="substat">共 {cards.length} 张 · 待复习 {dueCount} 张</span>
         {scopeLabel && <span className="scope-tag">已筛选：{scopeLabel} <button className="icon-btn" onClick={onClearScope}>✕</button></span>}
         <div className="spacer" />
+        {onSortMode && (
+          <select className="sort-select" value={sortMode} onChange={(e) => onSortMode(e.target.value as SortMode)} title="排序方式">
+            <option value="manual">手动排序（本层可拖动）</option>
+            <option value="nameAll">全部按首字母</option>
+            <option value="createdAll">全部按创建时间</option>
+            <option value="nameLevel">本层按首字母</option>
+            <option value="createdLevel">本层按创建时间</option>
+          </select>
+        )}
+        {hasQuickSession && onResumeQuick && (
+          <button className="btn sm" title="继续上次未完成的临时复习" onClick={onResumeQuick}>▶ 继续临时复习</button>
+        )}
         <button className="btn sm" onClick={() => { setBatch(!batch); setChecked(new Set()) }}>{batch ? '退出批量' : '批量操作'}</button>
       </div>
 
@@ -104,7 +141,21 @@ export default function CardList({
             const thumb = card.images[0] ? assetUrls[card.images[0]] : null
             const due = isDue(card, today)
             return (
-              <div className="card-row" key={card.id} onClick={() => batch ? toggleCheck(card.id) : onOpen(card)}>
+              <div
+                className={`card-row ${canDrag && card.partition ? 'draggable' : ''} ${dragId === card.id ? 'dragging' : ''}`}
+                key={card.id}
+                onClick={() => batch ? toggleCheck(card.id) : onOpen(card)}
+                draggable={canDrag && Boolean(card.partition)}
+                onDragStart={(e) => { setDragId(card.id); e.dataTransfer.effectAllowed = 'move' }}
+                onDragOver={(e) => {
+                  if (!dragId || dragId === card.id) return
+                  const d = cards.find((c) => c.id === dragId)
+                  if (d && d.partition === card.partition) e.preventDefault()
+                }}
+                onDrop={(e) => { e.preventDefault(); handleDrop(card) }}
+                onDragEnd={() => setDragId(null)}
+                title={canDrag && card.partition ? '可拖动调整本分区顺序' : undefined}
+              >
                 {batch && (
                   <input type="checkbox" checked={checked.has(card.id)} onChange={() => toggleCheck(card.id)} onClick={(e) => e.stopPropagation()} />
                 )}

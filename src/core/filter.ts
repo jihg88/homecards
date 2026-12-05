@@ -142,12 +142,9 @@ export function deckStats(
   }
 }
 
-/** 树形排序：按 order，同父级排在一起 */
+/** 分区排序：统一按名称字符串（数字感知）排序，便于用 00-/01- 前缀控制先后 */
 export function sortedNodes(tree: Tree): Tree['nodes'] {
-  return [...tree.nodes].sort((a, b) => {
-    const pa = a.parent ?? ''
-    const pb = b.parent ?? ''
-    if (pa !== pb) return pa.localeCompare(pb)
-    return a.order - b.order
-  })
+  return [...tree.nodes].sort((a, b) =>
+    a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || a.id.localeCompare(b.id),
+  )
 }

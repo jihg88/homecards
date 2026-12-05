@@ -30,8 +30,12 @@ export function parseWordList(text: string, allowNoChinese: boolean): WordRow[] 
   const seen = new Set<string>()
 
   let s = text.replace(/\r?\n/g, ' ').replace(/\u3000/g, ' ')
+  // 去掉音标 /nem/ /naIs/ /'grenfa:da(r)/（含全角斜杠），这类内容 OCR 出来也不可靠
+  s = s.replace(/[/∕／][^/∕／\n]{0,45}[/∕／]/g, ' ')
+  s = s.replace(/[/∕／]\s*/g, ' ')              // 残留的孤立斜杠
   s = s.replace(/p\s*\.\s*\d+/gi, ' ')          // 页码 p.4
-  s = s.replace(/\bunit[l1]?\s*\d*/gi, ' ')     // Unit1 / Unit l / Unitl（OCR 常把 1 识别成 l）
+  s = s.replace(/\d+\s*$/, ' ')                 // 行尾孤立页码数字（在拼接后的尾部）
+  s = s.replace(/\bunit[l1]?\s*\d*/gi, ' ')     // Unit1 / Unit l / Unitl
   s = s.replace(/\s{2,}/g, ' ')
 
   // 英文片段（可含多个单词，遇到中文即止） + 中文释义（到下一个英文前）

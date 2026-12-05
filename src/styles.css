@@ -542,3 +542,8 @@ img { max-width: 100%; }
 .import-chip { font-size: 12px; background: #f1f5f9; border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; color: #334155; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .import-chip b { color: #1d4ed8; }
 .import-chip.more { color: var(--muted); }
+
+/* 排序下拉与可拖动行 */
+.sort-select { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; background: #fff; }
+.card-row.draggable { cursor: grab; }
+.card-row.dragging { opacity: .45; }

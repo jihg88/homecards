@@ -129,6 +129,20 @@ export default function DeckOptionsPanel({
                 <Row label="每日复习上限（张/天）">
                   <NumInput value={draft.dailyReview} onChange={(v) => set('dailyReview', v)} />
                 </Row>
+                <Row label="与子分区共用每日上限">
+                  <label className="checkbox" style={{ width: 'auto' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.shareChildren)}
+                      onChange={(e) => set('shareChildren', e.target.checked)}
+                    />
+                    子分区竞争同一额度
+                  </label>
+                </Row>
+                <p className="hint" style={{ margin: '2px 0 0' }}>
+                  开启后，本分区与所有子分区共用这里的每日上限（如「单词」下的各年级互相竞争 30 个新卡名额）；
+                  关闭则各子分区独立计算。该选项随方案保存，同方案的分区共享此设置。
+                </p>
                 <p className="hint">今日已学：新卡 {counters.new} · 复习 {counters.review}；本日剩余：新卡 {Math.max(0, lim.dailyNew - counters.new)} · 复习 {Math.max(0, lim.dailyReview - counters.review)}</p>
               </>
             )}

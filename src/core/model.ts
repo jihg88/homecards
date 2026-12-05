@@ -33,6 +33,7 @@ export interface DeckOption {
   newReviewMix: 'mixed' | 'newFirst' | 'reviewFirst' // 学新/复习先后
   leechThreshold: number        // 记忆难点阈值（遗忘次数）
   leechAction: 'tag' | 'suspend' // 记忆难点处理
+  shareChildren?: boolean       // 与子分区共用每日上限（Anki 子牌组共用逻辑）
   paused?: boolean              // 该分区计划是否暂停
 }
 
@@ -107,6 +108,8 @@ export interface Card {
   doodleMasks?: Record<string, string> // 图片路径 -> 涂鸦遮罩图片路径（涂鸦挖空牌型）
   transform?: CardTransform // 复习时的特殊显示变形
   sched: Sched
+  order?: number        // 分区内手动排序序号（越小越前）
+  created?: string      // 创建时间；旧卡缺失时用 updated 兜底
   updated: string
   updatedBy: string
 }
@@ -205,6 +208,7 @@ export function makeCard(type: string, partition: string | null, deviceId: strin
     images: [],
     tags: [],
     sched: defaultSched(),
+    created: new Date().toISOString(),
     updated: new Date().toISOString(),
     updatedBy: deviceId,
   }

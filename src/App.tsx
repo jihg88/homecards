@@ -11,11 +11,11 @@ import {
 } from './storage/vault'
 import { compressImage } from './storage/image'
 import DeckTree from './ui/DeckTree'
-import CardList from './ui/CardList'
+import CardList, { type SortMode } from './ui/CardList'
 import CardEditor from './ui/CardEditor'
 import CardDetail from './ui/CardDetail'
 import ReviewView from './ui/ReviewView'
-import QuickReviewView from './ui/QuickReviewView'
+import QuickReviewView, { loadQuickSession, clearQuickSession } from './ui/QuickReviewView'
 import FilterDialog, { type FilterResult } from './ui/FilterDialog'
 import SettingsPanel from './ui/SettingsPanel'
 import MobileCapture from './ui/MobileCapture'
@@ -27,7 +27,7 @@ import type { UserInfo } from './storage/users'
 import type { DeckStateFile } from './storage/decks'
 import {
   loadDeckState, setCardOverride, setDeckPreset, setDeckPaused, toggleSubscribe, resolveReviewIds,
-  computeSubStates, effectiveOption, isDeckPaused, savePreset, setDeckLimits, setTodayLimits, bumpDaily,
+  computeSubStates, effectiveOption, isDeckPaused, savePreset, setDeckLimits, setTodayLimits, bumpDaily, shareRoot,
 } from './storage/decks'
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
 import WordImportPanel, { type WordRow } from './ui/WordImportPanel'
@@ -53,11 +53,16 @@ export default function App() {
   const [filterFavoriteOnly, setFilterFavoriteOnly] = useState(false)
   const [filterReviewOnly, setFilterReviewOnly] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
+  const [cardSort, setCardSort] = useState<SortMode>(() => {
+    const v = localStorage.getItem('hc:cardSort') as SortMode | null
+    return v && ['manual', 'nameAll', 'createdAll', 'nameLevel', 'createdLevel'].includes(v) ? v : 'manual'
+  })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [editingCard, setEditingCard] = useState<Card | null>(null)
   const [detailCard, setDetailCard] = useState<Card | null>(null)
   const [reviewQueue, setReviewQueue] = useState<Card[]>([])
   const [quickCards, setQuickCards] = useState<Card[]>([])
+  const [quickRestore, setQuickRestore] = useState(false)
   const [reviewKey, setReviewKey] = useState(0)
   const [toast, setToast] = useState('')
   const [loading, setLoading] = useState(true)
@@ -247,6 +252,29 @@ export default function App() {
 
   const hasActiveFilter = Boolean(filterScope || filterCardIds || filterTags || filterFavoriteOnly || filterReviewOnly)
 
+  /** 预览列表排序：手动（分区内 order）/ 首字母 / 创建时间，支持"全部"与"仅本层" */
+  const sortedVisible = useMemo(() => {
+    const plain = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    const nameOf = (pid: string | null) => (pid ? data?.tree.nodes.find((n) => n.id === pid)?.name ?? '' : '')
+    const byName = (a: Card, b: Card) => plain(a.front).localeCompare(plain(b.front), 'zh-CN', { numeric: true })
+    const byCreated = (a: Card, b: Card) => (a.created ?? a.updated).localeCompare(b.created ?? b.updated)
+    const byManual = (a: Card, b: Card) => {
+      const pa = nameOf(a.partition), pb = nameOf(b.partition)
+      if (pa !== pb) return pa.localeCompare(pb, 'zh-CN', { numeric: true })
+      const oa = a.order ?? Number.MAX_SAFE_INTEGER, ob = b.order ?? Number.MAX_SAFE_INTEGER
+      if (oa !== ob) return oa - ob
+      return (a.created ?? a.updated).localeCompare(b.created ?? b.updated)
+    }
+    const list = [...visibleCards]
+    if (cardSort === 'nameAll') return list.sort(byName)
+    if (cardSort === 'createdAll') return list.sort(byCreated)
+    if (cardSort === 'manual') return list.sort(byManual)
+    const cmp = cardSort === 'nameLevel' ? byName : byCreated
+    const direct = list.filter((c) => c.partition === selectedNode).sort(cmp)
+    const others = list.filter((c) => c.partition !== selectedNode).sort(byManual)
+    return [...direct, ...others]
+  }, [visibleCards, cardSort, selectedNode, data])
+
   const doSelectNode = (id: string | null) => {
     setSelectedNode(id)
     setFilterScope(null)
@@ -300,6 +328,13 @@ export default function App() {
     goHome()
   }
 
+  const resumeQuickReview = () => {
+    if (!data || !loadQuickSession()) return
+    setQuickCards(data.cards)
+    setQuickRestore(true)
+    navigate('quick')
+  }
+
   const startQuickReview = (result: FilterResult) => {
     if (!data) return
     let list = cardsInScope(data.cards, data.tree, result.scope)
@@ -311,6 +346,8 @@ export default function App() {
       notify('所选范围没有卡片')
       return
     }
+    clearQuickSession()
+    setQuickRestore(false)
     setQuickCards(list)
     setFilterOpen(false)
     setDetailCard(null)
@@ -473,6 +510,26 @@ export default function App() {
     notify(`已批量${add ? '添加' : '移除'}标签「${tag.trim()}」到 ${cards.length} 张`)
   }
 
+  /** 发送新的临时复习前的清理在 startQuickReview 内处理 */
+  const changeCardSort = (m: SortMode) => {
+    setCardSort(m)
+    localStorage.setItem('hc:cardSort', m)
+  }
+
+  /** 保存某分区的手动顺序（只影响该层直属卡片） */
+  const saveCardOrder = async (partitionId: string, orderedIds: string[]) => {
+    if (!vaultPath || !data) return
+    const map = new Map(data.cards.map((c) => [c.id, c]))
+    for (let i = 0; i < orderedIds.length; i++) {
+      const c = map.get(orderedIds[i])
+      if (!c) continue
+      const next: Card = { ...c, order: i }
+      await storage.write(join(vaultPath, 'cards', `${c.id}.json`), JSON.stringify(next, null, 2))
+    }
+    await reload(vaultPath)
+    notify('已保存该分区的手动顺序')
+  }
+
   const batchDelete = async (cards: Card[]) => {
     if (!vaultPath) return
     for (const c of cards) await deleteCard(storage, vaultPath, c.id, userId)
@@ -624,9 +681,10 @@ export default function App() {
     const { card: next, log } = applyRating(card, rating, optionForCard(card))
     await saveCard(storage, vaultPath, next, deviceId, userId)
     await appendReview(storage, vaultPath, deviceId, log, userId)
-    // 计入该分区的今日进度：只有「首次学习」算新卡、「到期复习」算复习，学习步骤中间不算
-    if (wasNew) await bumpDaily(storage, vaultPath, userId, card.partition, 'new')
-    else if (wasReview) await bumpDaily(storage, vaultPath, userId, card.partition, 'review')
+    // 计入「共用池」的今日进度：只有首次学习算新卡、到期复习算复习
+    const poolRoot = card.partition ? shareRoot(deckState, data.tree, card.partition) : null
+    if (wasNew) await bumpDaily(storage, vaultPath, userId, poolRoot, 'new')
+    else if (wasReview) await bumpDaily(storage, vaultPath, userId, poolRoot, 'review')
     await reload(vaultPath)
   }
 
@@ -896,8 +954,13 @@ export default function App() {
           )}
           {view === 'browse' && (
             <CardList
-              cards={visibleCards}
+              cards={sortedVisible}
               allCards={data.cards}
+              sortMode={cardSort}
+              onSortMode={changeCardSort}
+              onReorder={saveCardOrder}
+              hasQuickSession={Boolean(loadQuickSession())}
+              onResumeQuick={resumeQuickReview}
               tree={data.tree}
               assetUrls={assetUrls}
               title={title}
@@ -950,7 +1013,7 @@ export default function App() {
             />
           )}
           {view === 'quick' && (
-            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onExit={goBack} />
+            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onExit={goBack} restore={quickRestore} />
           )}
           {view === 'mobile' && (
             <MobileCapture

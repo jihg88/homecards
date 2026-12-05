@@ -1,13 +1,36 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Card } from '../core/model'
 import { shuffle } from '../core/shuffle'
 import { resolveHtml } from '../storage/vault'
 import { renderFace } from '../core/cardRender'
 
+const SESSION_KEY = 'hc:quickSession'
+
+export interface QuickSession {
+  ids: string[]
+  currentId: string | null
+  skipped: string[]
+  round: number
+  passed: number
+  mastered: number
+}
+
+export function loadQuickSession(): QuickSession | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null') as QuickSession | null
+    return s && Array.isArray(s.ids) && s.ids.length ? s : null
+  } catch { return null }
+}
+
+export function clearQuickSession(): void {
+  localStorage.removeItem(SESSION_KEY)
+}
+
 interface Props {
   cards: Card[]
   assetUrls: Record<string, string>
   onExit: () => void
+  restore?: boolean
 }
 
 function pickNext(pool: Card[], skipped: Set<string>): Card | null {
@@ -18,14 +41,43 @@ function pickNext(pool: Card[], skipped: Set<string>): Card | null {
 }
 
 /** 临时复习：从选定范围复制牌库，随机抽卡；过=本轮跳过，掌握=移出牌库，直到牌库为空 */
-export default function QuickReviewView({ cards, assetUrls, onExit }: Props) {
-  const [pool, setPool] = useState<Card[]>(() => shuffle(cards))
-  const [skipped, setSkipped] = useState<Set<string>>(() => new Set())
-  const [current, setCurrent] = useState<Card | null>(() => pickNext(shuffle(cards), new Set()))
+export default function QuickReviewView({ cards, assetUrls, onExit, restore }: Props) {
+  const saved = restore ? loadQuickSession() : null
+  const [pool, setPool] = useState<Card[]>(() => {
+    if (saved) {
+      const map = new Map(cards.map((c) => [c.id, c]))
+      return saved.ids.map((id) => map.get(id)).filter(Boolean) as Card[]
+    }
+    return shuffle(cards)
+  })
+  const [skipped, setSkipped] = useState<Set<string>>(() => new Set(saved?.skipped ?? []))
+  const [current, setCurrent] = useState<Card | null>(() => {
+    if (saved) {
+      const map = new Map(cards.map((c) => [c.id, c]))
+      return saved.currentId ? map.get(saved.currentId) ?? null : null
+    }
+    return pickNext(shuffle(cards), new Set())
+  })
   const [showBack, setShowBack] = useState(false)
-  const [round, setRound] = useState(1)
-  const [passed, setPassed] = useState(0)
-  const [mastered, setMastered] = useState(0)
+  const [round, setRound] = useState(saved?.round ?? 1)
+  const [passed, setPassed] = useState(saved?.passed ?? 0)
+  const [mastered, setMastered] = useState(saved?.mastered ?? 0)
+
+  // 保存/恢复进度：中途退出后可从预览页继续
+  useEffect(() => {
+    const data: QuickSession = {
+      ids: pool.map((c) => c.id),
+      currentId: current?.id ?? null,
+      skipped: [...skipped],
+      round, passed, mastered,
+    }
+    localStorage.setItem(SESSION_KEY, JSON.stringify(data))
+  }, [pool, current, skipped, round, passed, mastered])
+
+  // 牌库清空即标记会话结束
+  useEffect(() => {
+    if (pool.length === 0) clearQuickSession()
+  }, [pool.length])
 
   const html = (key: string) => ({
     __html: current && (key === 'front' || key === 'back')

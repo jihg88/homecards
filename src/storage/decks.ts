@@ -200,6 +200,30 @@ export function isDeckPaused(state: DeckStateFile, nodeId: string): boolean {
   return state.pausedDecks.includes(nodeId)
 }
 
+/**
+ * 每日上限的归属分区（Anki 子牌组共用逻辑）：
+ * 从自身向上找最近一个「显式绑定且开启共用」的分区；
+ * 若自身显式绑定了非共用方案，则自己是独立池（不向上共用）。
+ * 没有任何共用设置时返回自身。
+ */
+export function shareRoot(state: DeckStateFile, tree: TreeLike, nodeId: string): string {
+  const parentOf = new Map(tree.nodes.map((n) => [n.id, n.parent]))
+  let cur: string | null = nodeId
+  const guard = new Set<string>()
+  while (cur && !guard.has(cur)) {
+    guard.add(cur)
+    const pid = state.deckPreset[cur]
+    if (pid && state.presets[pid]) {
+      if (state.presets[pid].shareChildren) return cur
+      // 自身显式独立方案：不再向上找
+      if (cur === nodeId) return nodeId
+      break
+    }
+    cur = parentOf.get(cur) ?? null
+  }
+  return nodeId
+}
+
 export async function setDeckPreset(storage: VaultStorage, root: string, userId: string, nodeId: string, presetId: string): Promise<void> {
   const d = await read(storage, root, userId)
   d.deckPreset[nodeId] = presetId
