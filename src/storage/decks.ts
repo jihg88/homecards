@@ -281,6 +281,20 @@ export async function bumpDaily(storage: VaultStorage, root: string, userId: str
   await write(storage, root, userId, d)
 }
 
+/** 清空指定分区的今日学习计数（可传多个池根） */
+export async function clearDailyCounts(storage: VaultStorage, root: string, userId: string, nodeIds: string[]): Promise<void> {
+  const d = ensureDailyReset(await read(storage, root, userId))
+  for (const id of nodeIds) delete d.daily.counts[id]
+  await write(storage, root, userId, d)
+}
+
+/** 批量清除卡片级「无需记忆」标记 */
+export async function clearCardOverrides(storage: VaultStorage, root: string, userId: string, cardIds: string[]): Promise<void> {
+  const d = await read(storage, root, userId)
+  for (const id of cardIds) delete d.cardOverrides[id]
+  await write(storage, root, userId, d)
+}
+
 /** 某分区今日已学计数 */
 export function dailyCountOf(state: DeckStateFile, nodeId: string): { new: number; review: number } {
   if (state.daily?.date !== todayStr()) return { new: 0, review: 0 }

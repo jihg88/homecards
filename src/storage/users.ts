@@ -140,6 +140,17 @@ export async function dropUserCardState(storage: VaultStorage, root: string, use
   }
 }
 
+/** 批量重置若干卡片的调度（一次读写，避免逐卡写状态文件） */
+export async function bulkResetUserSched(storage: VaultStorage, root: string, userId: string, entries: Record<string, Sched>): Promise<void> {
+  const state = await readState(storage, root, userId)
+  for (const [id, sched] of Object.entries(entries)) {
+    const cur = state.cards[id]
+    if (cur) state.cards[id] = { ...cur, sched }
+    else state.cards[id] = { favorite: false, inReview: false, sched }
+  }
+  await writeState(storage, root, userId, state)
+}
+
 export async function appendUserReview(storage: VaultStorage, root: string, userId: string, deviceId: string, log: ReviewLog): Promise<void> {
   await storage.append(join(root, reviewDir(userId), `${deviceId}.jsonl`), JSON.stringify(log))
 }

@@ -18,12 +18,14 @@ interface Props {
   onAddChild?: (parentId: string | null) => Promise<void>
   onSaveAndContinue?: (card: Card) => Promise<void>  // 连续制卡：保存后清空正文、保留分区，停留页面
   onLookupWord?: (word: string) => Promise<{ phonetic: string; audioPath: string | null } | null>
+  orderInfo?: { index: number; total: number }
+  onMoveToPosition?: (pos: number) => Promise<void> | void
 }
 
 type Syntax = 'html' | 'md'
 interface SourceMode { field: string; syntax: Syntax }
 
-export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, onCancel, onUploadImage, onAddChild, onSaveAndContinue, onLookupWord }: Props) {
+export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, onCancel, onUploadImage, onAddChild, onSaveAndContinue, onLookupWord, orderInfo, onMoveToPosition }: Props) {
   const [draft, setDraft] = useState<Card>({ ...card, tags: card.tags ?? [] })
   const [activeField, setActiveField] = useState<string>('front')
   const [uploading, setUploading] = useState(false)
@@ -35,6 +37,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [doodleTarget, setDoodleTarget] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [movePos, setMovePos] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
   const noteType = noteTypes.types.find((t) => t.id === draft.type) ?? noteTypes.types[0]
@@ -175,6 +178,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
         <label>所属分区
           <button className="btn" style={{ textAlign: 'left', minHeight: 38 }} onClick={() => setPickerOpen(true)}>
             📁 {draft.partition ? (tree.nodes.find((n) => n.id === draft.partition)?.name ?? draft.partition) : '未分区'} ▾
+            {orderInfo && <span className="order-tag">本分区第 {orderInfo.index} / {orderInfo.total} 张</span>}
           </button>
         </label>
         <label>标签（空格或逗号分隔，可多个）
@@ -294,6 +298,29 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
         )}
         <label className="checkbox"><input type="checkbox" checked={draft.favorite} onChange={(e) => setDraft({ ...draft, favorite: e.target.checked })} /> 加入收藏</label>
         <label className="checkbox"><input type="checkbox" checked={draft.inReview} onChange={(e) => setDraft({ ...draft, inReview: e.target.checked })} /> 加入背诵牌组</label>
+        {onMoveToPosition && orderInfo && (
+          <span className="move-pos">
+            <input
+              type="number"
+              min={1}
+              max={orderInfo.total}
+              placeholder="序号"
+              value={movePos}
+              onChange={(e) => setMovePos(e.target.value)}
+              style={{ width: 70, padding: '5px 7px', border: '1px solid var(--border)', borderRadius: 6 }}
+            />
+            <button
+              className="btn sm"
+              disabled={!movePos}
+              onClick={async () => {
+                const n = Number(movePos)
+                if (!Number.isFinite(n)) return
+                await onMoveToPosition(Math.max(1, Math.min(orderInfo.total, Math.round(n))))
+                setMovePos('')
+              }}
+            >插入到此序号</button>
+          </span>
+        )}
         <div className="spacer" />
         {error && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</span>}
         {!error && info && <span style={{ color: 'var(--primary)', fontSize: 12 }}>{info}</span>}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Card, DeckOption, Rating, ReviewLog, Settings, TreeNode } from './core/model'
-import { addDays, makeCard, todayStr, uid } from './core/model'
+import { addDays, defaultSched, makeCard, todayStr, uid } from './core/model'
 import { cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
 import { buildQueue } from './core/studyQueue'
 import { applyRating } from './core/scheduling'
@@ -28,12 +28,13 @@ import type { DeckStateFile } from './storage/decks'
 import {
   loadDeckState, setCardOverride, setDeckPreset, setDeckPaused, toggleSubscribe, resolveReviewIds,
   computeSubStates, effectiveOption, isDeckPaused, savePreset, setDeckLimits, setTodayLimits, bumpDaily, shareRoot,
+  clearDailyCounts, clearCardOverrides,
 } from './storage/decks'
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
 import WordImportPanel, { type WordRow } from './ui/WordImportPanel'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
 import {
-  addUser, currentUser, listUsers, removeUser, renameUser, switchUser,
+  addUser, currentUser, listUsers, removeUser, renameUser, switchUser, bulkResetUserSched,
 } from './storage/users'
 
 type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile' | 'memory'
@@ -446,6 +447,21 @@ export default function App() {
     [data, deckState],
   )
 
+  const manualCmp = (a: Card, b: Card) => {
+    const oa = a.order ?? Number.MAX_SAFE_INTEGER
+    const ob = b.order ?? Number.MAX_SAFE_INTEGER
+    if (oa !== ob) return oa - ob
+    return (a.created ?? a.updated).localeCompare(b.created ?? b.updated)
+  }
+
+  const editingOrder = useMemo(() => {
+    if (!editingCard?.partition || !data) return undefined
+    const list = data.cards.filter((c) => c.partition === editingCard.partition).sort(manualCmp)
+    const idx = list.findIndex((c) => c.id === editingCard.id)
+    return idx >= 0 ? { index: idx + 1, total: list.length } : undefined
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingCard?.id, editingCard?.partition, data])
+
   const deckSubscribed = (nodeId: string): boolean => {
     if (!data) return false
     let cur: string | null = nodeId
@@ -628,12 +644,14 @@ export default function App() {
     favorite: boolean; inReview: boolean
     images: { dataUrl: string; side: 'front' | 'back' }[]
     doodleMasks?: Record<string, string>
+    audio?: string | null
   }) => {
     if (!vaultPath || !data) return 0
     const { frontHtml, backHtml, imagePaths, doodleMasks } = await persistMobileAssets(draft)
     const card: Card = collectImages({
       ...makeCard(draft.type ?? 'standard', draft.partition, deviceId),
       front: frontHtml, back: backHtml, remark: '', images: imagePaths, doodleMasks,
+      transform: draft.audio ? { audio: draft.audio } : undefined,
       favorite: draft.favorite, inReview: draft.inReview,
     })
     await saveCard(storage, vaultPath, card, deviceId, userId)
@@ -847,6 +865,54 @@ export default function App() {
     notify(`发音处理完成：成功 ${done}，失败 ${fail}`)
   }
 
+  /** 把当前编辑的卡片插入到本分区第 pos 位（1 起），其余顺延 */
+  const moveCardToPosition = async (pos: number) => {
+    if (!vaultPath || !data || !editingCard?.partition) return
+    const list = data.cards.filter((c) => c.partition === editingCard.partition).sort(manualCmp)
+    const without = list.filter((c) => c.id !== editingCard.id)
+    const at = Math.max(0, Math.min(pos - 1, without.length))
+    without.splice(at, 0, editingCard)
+    for (let i = 0; i < without.length; i++) {
+      const c = without[i]
+      await storage.write(join(vaultPath, 'cards', `${c.id}.json`), JSON.stringify({ ...c, order: i }, null, 2))
+    }
+    await reload(vaultPath)
+    notify(`已插入到第 ${at + 1} 位（共 ${without.length} 张）`)
+  }
+
+  /** 清空该分区（含子分区）今日学习计数，不影响卡片进度 */
+  const clearTodayRecord = async (nodeId: string) => {
+    if (!vaultPath || !data) return
+    const ok = await dialog.confirm('清空该分区（含子分区）今天的新学/复习计数？卡片本身的间隔与进度不变。', '清空今日记录')
+    if (!ok) return
+    const ids = descendantsOf(data.tree, nodeId)
+    const pools = new Set<string>()
+    for (const id of ids) pools.add(shareRoot(deckState, data.tree, id))
+    await clearDailyCounts(storage, vaultPath, userId, [...pools])
+    await reload(vaultPath)
+    notify('已清空今日学习记录')
+  }
+
+  /** 把分区内所有卡片重置为未学习（进度、无需记忆标记、今日计数全部清除） */
+  const resetDeckProgress = async (nodeId: string) => {
+    if (!vaultPath || !data) return
+    const cards = cardsInBranch(data.cards, data.tree, nodeId)
+    if (cards.length === 0) { notify('该分区没有卡片'); return }
+    const ok = await dialog.confirm(`把该分区 ${cards.length} 张卡片全部重置为「未学习」？会清除新学/复习进度和「无需记忆」标记。`, '重置学习进度')
+    if (!ok) return
+    const sched = defaultSched()
+    for (const c of cards) {
+      await storage.write(join(vaultPath, 'cards', `${c.id}.json`), JSON.stringify({ ...c, sched }, null, 2))
+    }
+    await bulkResetUserSched(storage, vaultPath, userId, Object.fromEntries(cards.map((c) => [c.id, sched])))
+    await clearCardOverrides(storage, vaultPath, userId, cards.map((c) => c.id))
+    const pools = new Set<string>()
+    for (const c of cards) if (c.partition) pools.add(shareRoot(deckState, data.tree, c.partition))
+    await clearDailyCounts(storage, vaultPath, userId, [...pools])
+    await reload(vaultPath)
+    notify(`已重置 ${cards.length} 张卡片的学习进度`)
+  }
+
   const saveSettingsNow = async (s: Settings) => {
     if (!vaultPath) return
     await saveSettings(storage, vaultPath, s)
@@ -997,6 +1063,8 @@ export default function App() {
               onUploadImage={uploadImage}
               onAddChild={addChild}
               onLookupWord={lookupForEditor}
+              orderInfo={editingOrder}
+              onMoveToPosition={moveCardToPosition}
             />
           )}
           {view === 'review' && (
@@ -1025,6 +1093,7 @@ export default function App() {
               onSwitchEditor={switchMobileToEditor}
               onUploadImage={uploadImage}
               onOpenImport={() => setImportOpen(true)}
+              onFetchAudio={async (w) => (await lookupForEditor(w))?.audioPath ?? null}
               onCancel={goBack}
             />
           )}
@@ -1077,6 +1146,8 @@ export default function App() {
           onTogglePause={doTogglePause}
           onToggleSubscribe={doToggleSubscribe}
           onFillAudio={fillWordAudio}
+          onClearToday={clearTodayRecord}
+          onResetProgress={resetDeckProgress}
           subEffective={Boolean(subStates[optionsNode.id]?.effective)}
         />
       )}

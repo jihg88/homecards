@@ -46,9 +46,14 @@ export default function CardList({
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [tagInput, setTagInput] = useState('')
   const [dragId, setDragId] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
   const today = todayStr()
   const dueCount = cards.filter((c) => c.sched.reps > 0 && isDue(c, today)).length
   const canDrag = sortMode === 'manual' && !batch && Boolean(onReorder)
+  const q = search.trim().toLowerCase()
+  const shownCards = q
+    ? cards.filter((c) => [c.front, c.back, c.remark, (c.tags ?? []).join(' ')].some((x) => stripHtml(x || '').toLowerCase().includes(q)))
+    : cards
 
   const toggleCheck = (id: string) => {
     setChecked((prev) => {
@@ -76,9 +81,9 @@ export default function CardList({
   /** 拖动排序：只在同一分区内生效，保存该分区的新顺序 */
   const handleDrop = (target: Card) => {
     if (!dragId || !onReorder || dragId === target.id || !target.partition) { setDragId(null); return }
-    const dragged = cards.find((c) => c.id === dragId)
+    const dragged = shownCards.find((c) => c.id === dragId)
     if (!dragged || dragged.partition !== target.partition) { setDragId(null); return }
-    const group = cards.filter((c) => c.partition === target.partition).map((c) => c.id)
+    const group = shownCards.filter((c) => c.partition === target.partition).map((c) => c.id)
     const from = group.indexOf(dragId)
     const to = group.indexOf(target.id)
     if (from < 0 || to < 0) { setDragId(null); return }
@@ -92,9 +97,15 @@ export default function CardList({
     <div>
       <div className="content-head">
         <span className="crumb">{title}</span>
-        <span className="substat">共 {cards.length} 张 · 待复习 {dueCount} 张</span>
+        <span className="substat">共 {cards.length} 张 · 待复习 {dueCount} 张{q ? ` · 匹配 ${shownCards.length} 张` : ''}</span>
         {scopeLabel && <span className="scope-tag">已筛选：{scopeLabel} <button className="icon-btn" onClick={onClearScope}>✕</button></span>}
         <div className="spacer" />
+        <input
+          className="card-search"
+          placeholder="搜索卡片（正文/答案/标签）…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
         {onSortMode && (
           <select className="sort-select" value={sortMode} onChange={(e) => onSortMode(e.target.value as SortMode)} title="排序方式">
             <option value="manual">手动排序（本层可拖动）</option>
@@ -133,11 +144,11 @@ export default function CardList({
         </div>
       )}
 
-      {cards.length === 0 ? (
-        <div className="empty">这里还没有卡片。<br />点右上角「新增卡片」开始录入。</div>
+      {shownCards.length === 0 ? (
+        <div className="empty">{q ? '没有匹配的卡片，换个关键词试试。' : <>这里还没有卡片。<br />点右上角「新增卡片」开始录入。</>}</div>
       ) : (
         <div className="card-table">
-          {cards.map((card) => {
+          {shownCards.map((card) => {
             const thumb = card.images[0] ? assetUrls[card.images[0]] : null
             const due = isDue(card, today)
             return (
@@ -149,7 +160,7 @@ export default function CardList({
                 onDragStart={(e) => { setDragId(card.id); e.dataTransfer.effectAllowed = 'move' }}
                 onDragOver={(e) => {
                   if (!dragId || dragId === card.id) return
-                  const d = cards.find((c) => c.id === dragId)
+                  const d = shownCards.find((c) => c.id === dragId)
                   if (d && d.partition === card.partition) e.preventDefault()
                 }}
                 onDrop={(e) => { e.preventDefault(); handleDrop(card) }}

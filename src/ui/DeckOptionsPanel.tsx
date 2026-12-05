@@ -18,6 +18,8 @@ interface Props {
   onTogglePause: (nodeId: string) => void
   onToggleSubscribe: (nodeId: string, on: boolean) => void
   onFillAudio?: (nodeId: string, repairAll: boolean) => void
+  onClearToday?: (nodeId: string) => void
+  onResetProgress?: (nodeId: string) => void
   subEffective: boolean
 }
 
@@ -25,7 +27,7 @@ type Tab = 'preset' | 'deck' | 'today'
 
 export default function DeckOptionsPanel({
   node, tree, deckState, onClose, onSetPreset, onSavePreset, onSetDeckLimits,
-  onSetTodayLimits, onTogglePause, onToggleSubscribe, onFillAudio, subEffective,
+  onSetTodayLimits, onTogglePause, onToggleSubscribe, onFillAudio, onClearToday, onResetProgress, subEffective,
 }: Props) {
   const dialog = useDialog()
   const opt = useMemo(() => effectiveOption(deckState, tree, node.id), [deckState, tree, node.id])
@@ -233,6 +235,14 @@ export default function DeckOptionsPanel({
             <Row label="初始简单度"><NumInput value={draft.startingEase} step={0.05} onChange={(v) => set('startingEase', v)} /></Row>
             <Row label="「简单」间隔系数"><NumInput value={draft.easyBonus} step={0.05} onChange={(v) => set('easyBonus', v)} /></Row>
             <Row label="「困难」间隔系数"><NumInput value={draft.hardFactor} step={0.05} onChange={(v) => set('hardFactor', v)} /></Row>
+            <div className="opt-actions" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--border)' }}>
+              {onClearToday && <button className="btn sm" onClick={() => onClearToday(node.id)}>🧹 清空今日学习记录</button>}
+              {onResetProgress && <button className="btn sm danger" onClick={() => onResetProgress(node.id)}>↺ 重置本分区学习进度</button>}
+            </div>
+            <p className="hint" style={{ margin: '6px 0 0' }}>
+              清空今日：只清当天新学/复习计数，卡片间隔不变。
+              重置进度：把本分区（含子分区）全部卡片置为未学习，并清除「无需记忆」标记，相当于刚订阅。
+            </p>
           </section>
         </div>
 

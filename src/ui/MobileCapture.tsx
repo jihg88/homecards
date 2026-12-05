@@ -5,6 +5,7 @@ import Lightbox from './Lightbox'
 import PartitionPicker from './PartitionPicker'
 import DoodlePad from './DoodlePad'
 import RichTextEditor from './RichTextEditor'
+import { parseWordList } from './WordImportPanel'
 
 interface Props {
   tree: Tree
@@ -15,11 +16,13 @@ interface Props {
     frontHtml: string; backHtml: string; partition: string | null
     favorite: boolean; inReview: boolean
     images: { dataUrl: string; side: 'front' | 'back' }[]
-    doodleMasks?: Record<string, string>   // 图片占位符 __IMG0__ -> 涂鸦遮罩 dataUrl
+    doodleMasks?: Record<string, string>
+    audio?: string | null
   }) => Promise<number>
   onAddChild?: (parentId: string | null) => Promise<void>
   onUploadImage?: (file: File) => Promise<string>
   onOpenImport?: () => void
+  onFetchAudio?: (word: string) => Promise<string | null>
   onSwitchEditor: (draft: {
     type: string; frontHtml: string; backHtml: string; partition: string | null
     images: { dataUrl: string; side: 'front' | 'back' }[]
@@ -30,7 +33,7 @@ interface Props {
 
 type Side = 'front' | 'back'
 
-export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, onAddChild, onSwitchEditor, onCancel, onUploadImage, onOpenImport }: Props) {
+export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, onAddChild, onSwitchEditor, onCancel, onUploadImage, onOpenImport, onFetchAudio }: Props) {
   const [type, setType] = useState('standard')
   const [partition, setPartition] = useState<string>(lastPartition ?? '')
   const [frontText, setFrontText] = useState('')
@@ -41,6 +44,8 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [resetKey, setResetKey] = useState(0)
+  const [saveAudio, setSaveAudio] = useState(true)
+  const [extractInfo, setExtractInfo] = useState('')
   const [doodleTarget, setDoodleTarget] = useState<string | null>(null)  // __IMG0__ / __IMG1__
   const [doodleMasks, setDoodleMasks] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -90,6 +95,17 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
     return { type, frontHtml, backHtml, partition: partition || null, images, doodleMasks }
   }
 
+  const extractWordFromFront = () => {
+    const plain = frontText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    const rows = parseWordList(plain, false)
+    if (!rows.length) { setExtractInfo('没识别到单词：请把包含英文+中文的原文粘到正面'); return }
+    const first = rows[0]
+    setFrontText(`<p><b>${escapeHtml(first.word)}</b></p>`)
+    setBackText(`<p>${escapeHtml(first.meaning)}</p>`)
+    setExtractInfo(rows.length > 1 ? `识别到 ${rows.length} 个，已填第 1 个（其余请用批量导入）` : '已填入单词与释义')
+    setResetKey((k) => k + 1)
+  }
+
   const save = async () => {
     if (!frontText.trim() && !frontImg) {
       setError('正面至少要有文字或图片')
@@ -99,9 +115,15 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
     setError('')
     try {
       const { type, frontHtml, backHtml, partition, images, doodleMasks } = buildDraft()
+      let audio: string | null = null
+      if (type === 'word' && saveAudio && onFetchAudio) {
+        const plain = frontText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+        const m = plain.match(/[A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z][A-Za-z'’\-]*){0,3}/)
+        if (m) audio = await onFetchAudio(m[0])
+      }
       await onSave({
         type, frontHtml, backHtml, partition,
-        favorite: false, inReview: false, images, doodleMasks,
+        favorite: false, inReview: false, images, doodleMasks, audio,
       })
       // 连续制卡：清空正文与图片，保留分区和牌组类型，停留在当前页
       setFrontText('')
@@ -109,6 +131,7 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
       setFrontImg(null)
       setBackImg(null)
       setDoodleMasks({})
+      setExtractInfo('')
       setResetKey((k) => k + 1)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -156,6 +179,14 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
         )}
         {type === 'recite' && (
           <p className="hint" style={{ marginBottom: 12 }}>全文背诵：输入古诗词或段落，复习时自动按句随机遮挡（无需手动标记）。</p>
+        )}
+        {type === 'word' && (
+          <div className="word-tools">
+            <span className="hint" style={{ margin: 0 }}>把整段 OCR 文本粘进正面，点「提取」自动拆出单词与释义。</span>
+            <button className="btn sm" onClick={() => extractWordFromFront()}>✂ 提取单词/释义</button>
+            <label className="checkbox"><input type="checkbox" checked={saveAudio} onChange={(e) => setSaveAudio(e.target.checked)} /> 保存发音</label>
+            {extractInfo && <span className="hint" style={{ margin: 0, color: 'var(--primary)' }}>{extractInfo}</span>}
+          </div>
         )}
         {visibleFields.map((side) => (
           <div className="field" key={side}>
