@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import type { Card, Tree } from '../core/model'
+import type { Card, QuickMode, Tree } from '../core/model'
+import { QUICK_MODE_LABELS } from '../core/model'
 import { allTags, countForNode, partitionChain, sortedNodes } from '../core/filter'
 
 export interface FilterResult {
@@ -8,7 +9,11 @@ export interface FilterResult {
   tags: string[] | null
   favoriteOnly: boolean
   reviewOnly: boolean
+  /** 本次临时复习的单词/短语卡玩法；其他牌型不受影响 */
+  quickMode?: QuickMode
 }
+
+const QUICK_MODES: QuickMode[] = ['flashcard', 'flashcard-swap', 'quiz-en2cn', 'quiz-cn2en', 'quiz-spell', 'random']
 
 interface Props {
   tree: Tree
@@ -38,6 +43,8 @@ export default function FilterDialog({
   const [tags, setTags] = useState<Set<string>>(new Set(initialTags ?? []))
   const [favoriteOnly, setFavoriteOnly] = useState(Boolean(initialFavoriteOnly))
   const [reviewOnly, setReviewOnly] = useState(Boolean(initialReviewOnly))
+  const [quickMode, setQuickMode] = useState<QuickMode>('flashcard')
+  const [showQuickOpts, setShowQuickOpts] = useState(false)
   const [search, setSearch] = useState('')
   const [partSearch, setPartSearch] = useState('')
 
@@ -84,7 +91,7 @@ export default function FilterDialog({
       : tab === 'tag' ? { scope: null, cardIds: null, tags: tags.size ? [...tags] : null }
       : { scope: null, cardIds: cardIds.size ? [...cardIds] : null, tags: null }
     const result: FilterResult = { ...base, favoriteOnly, reviewOnly }
-    if (mode === 'quick') onQuickReview(result)
+    if (mode === 'quick') onQuickReview({ ...result, quickMode })
     else onApply(result)
   }
 
@@ -160,6 +167,28 @@ export default function FilterDialog({
               </div>
             </>
           )}
+
+          <div className="quick-opts">
+            <button className="quick-opts-toggle" onClick={() => setShowQuickOpts((v) => !v)}>
+              <span>{showQuickOpts ? '▾' : '▸'} 更多（高级）设置 · 临时复习玩法</span>
+              <small>{QUICK_MODE_LABELS[quickMode]}</small>
+            </button>
+            {showQuickOpts && (
+              <div className="quick-opts-body">
+                <p className="hint" style={{ margin: '0 0 8px' }}>
+                  只对本次临时复习里的<b>单词 / 短语卡</b>生效，其他牌型仍是普通闪卡；不写入记忆曲线、不影响全局设置。
+                </p>
+                <div className="quick-mode-grid">
+                  {QUICK_MODES.map((m) => (
+                    <label key={m} className={`quick-mode-item ${quickMode === m ? 'on' : ''}`}>
+                      <input type="radio" name="quickMode" checked={quickMode === m} onChange={() => setQuickMode(m)} />
+                      <span>{QUICK_MODE_LABELS[m]}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
         <div className="modal-foot">
           <span className="hint">未选任何条件 = 全部卡片 · 可用标签 {tagsInUse.length} 个</span>

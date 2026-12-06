@@ -207,6 +207,16 @@ img { max-width: 100%; }
 .filter-search { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 10px; }
 .filter-rules { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
 .filter-rules .field-label { width: 100%; margin: 0 0 2px; }
+/* 临时复习玩法（高级设置） */
+.quick-opts { margin-top: 14px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.quick-opts-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #f8fafc; border: 0; cursor: pointer; color: var(--text); font-size: 13px; text-align: left; }
+.quick-opts-toggle small { margin-left: auto; color: var(--primary); }
+.quick-opts-body { padding: 12px; }
+.quick-mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.quick-mode-item { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 7px; cursor: pointer; font-size: 13px; }
+.quick-mode-item:hover { background: #f8fafc; }
+.quick-mode-item.on { border-color: var(--primary); background: rgba(59,130,246,.07); color: var(--primary); font-weight: 600; }
+@media (max-width: 520px) { .quick-mode-grid { grid-template-columns: 1fr; } }
 
 /* 欢迎页 */
 .welcome { max-width: 620px; margin: 12vh auto; background: var(--panel); padding: 40px; border-radius: 14px; box-shadow: var(--shadow); text-align: center; }

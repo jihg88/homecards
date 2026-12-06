@@ -161,6 +161,22 @@ export interface Settings {
   quiz?: QuizSetting           // 单词类快测模式（限时选择题/拼写）
 }
 
+/**
+ * 临时学习可选方式（会话级，只作用于本次临时复习的单词/短语卡）。
+ * flashcard=原样闪卡；flashcard-swap=强制正反交换；
+ * quiz-en2cn / quiz-cn2en / quiz-spell=限时快测三种题型；random=每张卡随机选一种。
+ */
+export type QuickMode = 'flashcard' | 'flashcard-swap' | 'quiz-en2cn' | 'quiz-cn2en' | 'quiz-spell' | 'random'
+
+export const QUICK_MODE_LABELS: Record<QuickMode, string> = {
+  flashcard: '闪卡',
+  'flashcard-swap': '闪卡 · 交换正反',
+  'quiz-en2cn': '快测 · 看英选中',
+  'quiz-cn2en': '快测 · 看中选英',
+  'quiz-spell': '快测 · 拼写',
+  random: '随机',
+}
+
 /** 单词短语类卡片的快测设置：接管新学阶段，毕业后回闪卡；复习答错自动降级回快测 */
 export interface QuizSetting {
   /** mixed=新学快测/复习闪卡；flashcard=全闪卡（关闭快测）；quiz=单词卡全部快测 */

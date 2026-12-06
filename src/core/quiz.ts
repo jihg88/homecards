@@ -1,7 +1,34 @@
 // 单词短语类快测：限时四选一 / 拼写。调度完全复用 applyRating，不引入新状态。
-import type { Card, QuizSetting } from './model'
+import type { Card, QuizSetting, QuickMode } from './model'
 import { DEFAULT_QUIZ } from './model'
 import { shuffle } from './shuffle'
+
+/** 临时学习是否有单词/短语类专属的玩法覆盖（闪卡默认档也算，用于覆盖全局 autoSwap） */
+export function isWordCard(card: Card): boolean {
+  return card.type === 'word' || card.type === 'phrase'
+}
+
+/**
+ * 把临时学习的模式选项落到具体题型。
+ * random 用卡牌 id + 本次展示序号做稳定散列，同一张卡每次出现都可能换题型，但重渲染不跳。
+ * 返回 null 表示这一档走闪卡（不快测）。
+ */
+export function quickModeKind(mode: QuickMode | undefined, card: Card, instance: number | string): QuizKind | null {
+  if (!mode) return null
+  if (mode === 'flashcard' || mode === 'flashcard-swap') return null
+  if (mode === 'quiz-en2cn') return 'en2cn'
+  if (mode === 'quiz-cn2en') return 'cn2en'
+  if (mode === 'quiz-spell') return 'spell'
+  // random：五种里挑（含两种闪卡，用 null 表示）
+  const opts: (QuizKind | null)[] = [null, null, 'en2cn', 'cn2en', 'spell']
+  const n = hashSeed(`${card.id}:${instance}`) % opts.length
+  return opts[n]
+}
+
+/** 该模式是否要求闪卡强制交换正反（快测不受此项影响，题型自带方向） */
+export function quickModeSwap(mode: QuickMode | undefined): boolean {
+  return mode === 'flashcard-swap'
+}
 
 export type QuizKind = 'en2cn' | 'cn2en' | 'spell'
 export type QuizOutcome = 'correct' | 'wrong'

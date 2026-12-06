@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { AutoSwapSetting, Card } from '../core/model'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { AutoSwapSetting, Card, QuickMode, QuizSetting } from '../core/model'
 import { shuffle } from '../core/shuffle'
 import { resolveAudio, resolveHtml } from '../storage/vault'
 import { renderFace, shouldQuickSwap } from '../core/cardRender'
+import { isWordCard, makeQuestion, quickModeKind, quickModeSwap, type QuizOutcome } from '../core/quiz'
 import { useWordAudio } from './useWordAudio'
+import QuizPanel from './QuizPanel'
 
 const SESSION_KEY = 'hc:quickSession'
 
@@ -14,6 +16,7 @@ export interface QuickSession {
   round: number
   passed: number
   mastered: number
+  quickMode?: QuickMode
 }
 
 export function loadQuickSession(): QuickSession | null {
@@ -34,6 +37,10 @@ interface Props {
   onExit: () => void
   restore?: boolean
   autoSwap?: AutoSwapSetting
+  /** 本次临时复习的单词/短语卡玩法（会话级，不写全局设置） */
+  quickMode?: QuickMode
+  /** 快测限时秒数（沿用全局快测设置） */
+  quiz?: QuizSetting
 }
 
 function pickNext(pool: Card[], skipped: Set<string>): Card | null {
@@ -44,8 +51,9 @@ function pickNext(pool: Card[], skipped: Set<string>): Card | null {
 }
 
 /** 临时复习：从选定范围复制牌库，随机抽卡；过=本轮跳过，掌握=移出牌库，直到牌库为空 */
-export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit, restore, autoSwap }: Props) {
+export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit, restore, autoSwap, quickMode, quiz }: Props) {
   const saved = restore ? loadQuickSession() : null
+  const [mode] = useState<QuickMode>(() => saved?.quickMode ?? quickMode ?? 'flashcard')
   const [pool, setPool] = useState<Card[]>(() => {
     if (saved) {
       const map = new Map(cards.map((c) => [c.id, c]))
@@ -69,8 +77,25 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
   // 临时复习同样只读当前这张卡的资源（牌库可能有几千张）
   useEffect(() => { if (current) onNeedAssets?.([current]) }, [current, onNeedAssets])
 
-  // 临时复习：单词类 50% 概率正反交换（音频仍绑定字母面）
-  const swapped = useMemo(() => (current ? shouldQuickSwap(current, autoSwap) : false), [current, autoSwap])
+  // 本次展示序号：同一张卡在牌库里再次出现时，快测换一道题、音频也重播
+  const instance = `${round}:${passed}:${mastered}`
+  // 单词/短语卡才可能走快测；其他牌型保持普通闪卡
+  const quizKind = useMemo(
+    () => (current && isWordCard(current) ? quickModeKind(mode, current, instance) : null),
+    [mode, current, instance],
+  )
+  const question = useMemo(
+    () => (current && quizKind ? makeQuestion(current, cards, quizKind) : null),
+    [current, quizKind, cards],
+  )
+  // random 抽到闪卡档时按原 autoSwap 概率；显式选「闪卡」不交换、选「闪卡交换正反」强制交换
+  const swapped = useMemo(() => {
+    if (!current) return false
+    if (mode === 'flashcard') return false
+    if (quickModeSwap(mode)) return isWordCard(current) || Boolean(current.transform?.audio)
+    if (mode === 'random' && !quizKind) return shouldQuickSwap(current, autoSwap)
+    return false
+  }, [mode, current, quizKind, autoSwap])
 
   // 保存/恢复进度：中途退出后可从预览页继续
   useEffect(() => {
@@ -79,9 +104,10 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
       currentId: current?.id ?? null,
       skipped: [...skipped],
       round, passed, mastered,
+      quickMode: mode,
     }
     localStorage.setItem(SESSION_KEY, JSON.stringify(data))
-  }, [pool, current, skipped, round, passed, mastered])
+  }, [pool, current, skipped, round, passed, mastered, mode])
 
   // 牌库清空即标记会话结束
   useEffect(() => {
@@ -95,8 +121,9 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
   })
 
   const hasAudio = Boolean(current && resolveAudio(current.transform?.audio, assetUrls))
-  // 每次换卡这三个计数至少有一个变化，用它给「本次展示」编号
-  const playAudio = useWordAudio(current ?? undefined, assetUrls, swapped, showBack, `${round}:${passed}:${mastered}`)
+  // 快测：看英/拼写展示的是字母面，自动播；看中选英题面是中文，不播（点喇叭可手动播）
+  const audioRevealed = showBack || quizKind === 'cn2en'
+  const playAudio = useWordAudio(current ?? undefined, assetUrls, swapped, audioRevealed, instance)
 
   const handlePass = () => {
     if (!current) return
@@ -120,6 +147,13 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
     setShowBack(false)
   }
 
+  // 快测答对=掌握（移出临时牌库），答错=过（留在本轮牌库、后面再抽到）
+  const onQuizAnswer = useCallback((outcome: QuizOutcome) => {
+    if (outcome === 'correct') handleMaster()
+    else handlePass()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, pool, skipped])
+
   if (pool.length === 0 || !current) {
     return (
       <div className="review">
@@ -135,7 +169,7 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
   return (
     <div className="review">
       <div className="review-head">
-        <span className="crumb">临时复习</span>
+        <span className="crumb">临时复习{question ? ' · ⚡ 快测' : mode === 'flashcard-swap' ? ' · 交换正反' : ''}</span>
         <span className="substat">牌库剩余 {pool.length} 张 · 第 {round} 轮 · 过 {passed} / 掌握 {mastered}</span>
         <div className="spacer" />
         {hasAudio && (
@@ -144,7 +178,19 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
         <button className="btn" onClick={onExit}>结束</button>
       </div>
       <div className="progress"><div style={{ width: `${((cards.length - pool.length) / cards.length) * 100}%` }} /></div>
-      <div className="review-card">
+      {question && (
+        <div className="review-quiz-wrap">
+          <QuizPanel
+            key={`${current.id}:${instance}`}
+            question={question}
+            seconds={quiz?.newSeconds ?? 10}
+            onAnswer={onQuizAnswer}
+            onReplay={playAudio}
+            hasAudio={hasAudio}
+          />
+        </div>
+      )}
+      <div className="review-card" style={question ? { display: 'none' } : undefined}>
         <div className="face" dangerouslySetInnerHTML={html('front')} />
         {hasAudio && (
           <button className="audio-btn" title="重播发音" onClick={(e) => { e.stopPropagation(); playAudio() }}>
@@ -159,7 +205,7 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
           </>
         )}
       </div>
-      {!showBack ? (
+      {question ? null : !showBack ? (
         <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
           <button className="btn primary" style={{ padding: '10px 32px' }} onClick={() => setShowBack(true)}>显示背面</button>
         </div>
@@ -173,7 +219,9 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
           </button>
         </div>
       )}
-      <p className="hint" style={{ textAlign: 'center', marginTop: 12 }}>临时复习不写入记忆曲线日志，只影响本次牌库。</p>
+      <p className="hint" style={{ textAlign: 'center', marginTop: 12 }}>
+        {question ? '快测答对=掌握移出牌库，答错=过、稍后再抽到。' : '临时复习不写入记忆曲线日志，只影响本次牌库。'}
+      </p>
     </div>
   )
 }

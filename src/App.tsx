@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Card, DeckOption, Rating, ReviewLog, Settings, TreeNode } from './core/model'
+import type { Card, DeckOption, QuickMode, Rating, ReviewLog, Settings, TreeNode } from './core/model'
 import { addDays, defaultSched, makeCard, todayStr, uid } from './core/model'
 import { cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
 import { buildQueue } from './core/studyQueue'
@@ -68,6 +68,7 @@ export default function App() {
   const [detailCard, setDetailCard] = useState<Card | null>(null)
   const [reviewQueue, setReviewQueue] = useState<Card[]>([])
   const [quickCards, setQuickCards] = useState<Card[]>([])
+  const [quickMode, setQuickMode] = useState<QuickMode>('flashcard')
   /** 快测干扰项候选：优先本次分区的单词卡，不足时全库补齐 */
   const [quizPool, setQuizPool] = useState<Card[]>([])
   const [quickRestore, setQuickRestore] = useState(false)
@@ -477,6 +478,7 @@ export default function App() {
     }
     clearQuickSession()
     setQuickRestore(false)
+    setQuickMode(result.quickMode ?? 'flashcard')
     setQuickCards(list)
     setFilterOpen(false)
     setDetailCard(null)
@@ -1398,7 +1400,7 @@ export default function App() {
             />
           )}
           {view === 'quick' && (
-            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onNeedAssets={ensureAssets} onExit={goBack} restore={quickRestore} autoSwap={data.settings.autoSwap} />
+            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onNeedAssets={ensureAssets} onExit={goBack} restore={quickRestore} autoSwap={data.settings.autoSwap} quickMode={quickMode} quiz={data.settings.quiz} />
           )}
           {view === 'mobile' && (
             <MobileCapture
