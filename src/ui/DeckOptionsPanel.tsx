@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { DeckOption, Tree, TreeNode } from '../core/model'
-import { uid } from '../core/model'
+import { todayStr, uid } from '../core/model'
 import {
-  dailyCountOf, effectiveLimits, effectiveOption, isDeckPaused, optionSource,
+  dailyCountOf, effectiveLimits, effectiveOption, isDeckPaused, optionSource, shareRoot,
   type DeckDefaults, type DeckStateFile,
 } from '../storage/decks'
 import { useDialog } from './Dialogs'
@@ -17,7 +17,7 @@ interface Props {
   onSetPreset: (nodeId: string, presetId: string) => void
   onClearPreset: (nodeId: string) => void
   onSavePreset: (opt: DeckOption) => void
-  onSaveSharedPreset?: (opt: DeckOption) => void
+  onMakeSharedDefault?: (nodeId: string, opt: DeckOption) => void
   onSetSharedDefault?: (nodeId: string, presetId: string | null) => void
   onSetDeckLimits: (nodeId: string, limits: { dailyNew?: number; dailyReview?: number }) => void
   onSetTodayLimits: (nodeId: string, limits: { dailyNew?: number; dailyReview?: number }) => void
@@ -33,23 +33,34 @@ type Tab = 'preset' | 'deck' | 'today'
 
 export default function DeckOptionsPanel({
   node, tree, deckState, shared, onClose, onSetPreset, onClearPreset, onSavePreset,
-  onSaveSharedPreset, onSetSharedDefault,
+  onMakeSharedDefault, onSetSharedDefault,
   onSetDeckLimits, onSetTodayLimits, onTogglePause, onToggleSubscribe, onFillAudio, onClearToday, onResetProgress, subEffective,
 }: Props) {
   const dialog = useDialog()
   const opt = useMemo(() => effectiveOption(deckState, tree, node.id, shared), [deckState, tree, node.id, shared])
   const src = useMemo(() => optionSource(deckState, tree, node.id, shared), [deckState, tree, node.id, shared])
+  /**
+   * 每日上限属于「共用池」，不属于单个分区。
+   * 英语(共用) → 单词(共用) → 各年级 这条链上，池根是最上面的「英语」，
+   * 所以额度只能由「英语」的方案/覆盖决定；在「单词」上写的 deckLimits 以前完全不生效，
+   * 用户看到的就是「怎么改都改不动」。现在面板统一读写池根，并把这件事明说。
+   */
+  const poolRoot = useMemo(() => shareRoot(deckState, tree, node.id, shared), [deckState, tree, node.id, shared])
+  const isPoolChild = poolRoot !== node.id
+  const poolName = tree.nodes.find((n) => n.id === poolRoot)?.name ?? ''
+  /** 池根自己的方案：本池上限"没被覆盖时"就看它 */
+  const poolOpt = useMemo(() => effectiveOption(deckState, tree, poolRoot, shared), [deckState, tree, poolRoot, shared])
   const [draft, setDraft] = useState<DeckOption>({ ...opt, learningSteps: [...opt.learningSteps] })
   const [presetId, setPresetId] = useState<string>(deckState.deckPreset[node.id] ?? shared?.defaults[node.id] ?? opt.id)
   const [tab, setTab] = useState<Tab>('preset')
-  const lim = effectiveLimits(deckState, tree, node.id)
-  const dl = deckState.deckLimits[node.id] ?? {}
-  const tl = deckState.todayLimits[node.id] ?? {}
+  const lim = effectiveLimits(deckState, tree, poolRoot, todayStr(), shared)
+  const dl = deckState.deckLimits[poolRoot] ?? {}
+  const tl = deckState.todayLimits[poolRoot] ?? {}
   const [deckNew, setDeckNew] = useState<string>(dl.dailyNew != null ? String(dl.dailyNew) : '')
   const [deckRev, setDeckRev] = useState<string>(dl.dailyReview != null ? String(dl.dailyReview) : '')
   const [todayNew, setTodayNew] = useState<string>(tl.dailyNew != null ? String(tl.dailyNew) : '')
   const [todayRev, setTodayRev] = useState<string>(tl.dailyReview != null ? String(tl.dailyReview) : '')
-  const counters = dailyCountOf(deckState, node.id)
+  const counters = dailyCountOf(deckState, poolRoot)
 
   const myPresets = Object.values(deckState.presets)
   // 知识库默认方案里，和「我的」同 id 的不重复列（我的优先）
@@ -97,14 +108,13 @@ export default function DeckOptionsPanel({
 
   /** 把当前方案写成这个分区的默认，供以后所有用户订阅时自动采用 */
   const makeSharedDefault = async () => {
-    if (!onSaveSharedPreset || !onSetSharedDefault) return
+    if (!onMakeSharedDefault) return
     const ok = await dialog.confirm(
       `把「${draft.name}」设为分区「${node.name}」的默认学习方案？\n\n以后新用户（以及没单独设置过的用户）订阅这个分区时会自动采用；已经自己调过的用户不受影响。`,
       '设为分区默认',
     )
     if (!ok) return
-    await Promise.resolve(onSaveSharedPreset({ ...draft, id: presetId }))
-    await Promise.resolve(onSetSharedDefault(node.id, presetId))
+    await Promise.resolve(onMakeSharedDefault(node.id, { ...draft, id: presetId }))
   }
 
   /** 清除本分区在知识库里的默认绑定 */
@@ -132,6 +142,17 @@ export default function DeckOptionsPanel({
     setDraft({ ...opt, learningSteps: [...opt.learningSteps] })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveId, userBind, sharedBind])
+
+  // 换分区 / 换池时把限额输入框切到该池的实际值（打字过程中不要被 reload 打断）
+  useEffect(() => {
+    const d = deckState.deckLimits[poolRoot] ?? {}
+    const t = deckState.todayLimits[poolRoot] ?? {}
+    setDeckNew(d.dailyNew != null ? String(d.dailyNew) : '')
+    setDeckRev(d.dailyReview != null ? String(d.dailyReview) : '')
+    setTodayNew(t.dailyNew != null ? String(t.dailyNew) : '')
+    setTodayRev(t.dailyReview != null ? String(t.dailyReview) : '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node.id, poolRoot])
 
   const sourceText = src.source === 'user'
     ? (src.nodeId === node.id ? '我的自定义（本分区）' : `继承上级「${nodeName(src.nodeId)}」的方案`)
@@ -161,6 +182,17 @@ export default function DeckOptionsPanel({
           </button>
         </div>
 
+        {isPoolChild && (
+          <div className="opt-pool-note">
+            <span>
+              ⚠ 每日上限是<b>共用</b>的：「{node.name}」和它的兄弟分区都算在「<b>{poolName}</b>」这一个池里
+              （{opt.dailyNew}/{opt.dailyReview}）。
+              在这里改上限会写到「{poolName}」，整池一起变——这是有意的，否则各分区各拿一份额度，就不是"竞争"了。
+              只想改「{node.name}」自己的话，得先给它选一个<b>不与子分区共用</b>的方案。
+            </span>
+          </div>
+        )}
+
         <div className="opt-preset-row">
           <label className="field-label" style={{ margin: 0 }}>方案</label>
           <select value={presetId} onChange={(e) => choosePreset(e.target.value)}>
@@ -182,7 +214,7 @@ export default function DeckOptionsPanel({
         <div className="opt-source-row">
           <span className="hint">当前来源：<b>{sourceText}</b></span>
           <div className="spacer" />
-          {onSaveSharedPreset && onSetSharedDefault && (
+          {onMakeSharedDefault && (
             <button className="btn sm" onClick={makeSharedDefault}>📌 设为分区默认</button>
           )}
           {deckState.deckPreset[node.id] && (
@@ -211,7 +243,7 @@ export default function DeckOptionsPanel({
             <div className="opt-tabs">
               {(['preset', 'deck', 'today'] as Tab[]).map((t) => (
                 <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-                  {t === 'preset' ? '预设配置' : t === 'deck' ? '当前分区' : '仅限今日'}
+                  {t === 'preset' ? '预设配置' : t === 'deck' ? '本池限额' : '仅限今日'}
                 </button>
               ))}
             </div>
@@ -244,17 +276,21 @@ export default function DeckOptionsPanel({
             )}
             {tab === 'deck' && (
               <>
-                <Row label="每日新卡片上限（留空=跟随预设）">
-                  <TextInput value={deckNew} placeholder={String(draft.dailyNew)} onChange={setDeckNew} />
+                <p className="hint" style={{ margin: '0 0 8px' }}>
+                  这里的值写进<b>「{poolName}」</b>（本池根），{isPoolChild ? `不是「${node.name}」自己——共用池只有一个额度。` : '本分区就是池根。'}
+                  留空 = 跟随该池的方案（{poolOpt.dailyNew}/{poolOpt.dailyReview}）。只在方案之上临时压一档，改方案时仍然保留。
+                </p>
+                <Row label="每日新卡片上限（留空=跟随方案）">
+                  <TextInput value={deckNew} placeholder={String(poolOpt.dailyNew)} onChange={setDeckNew} />
                 </Row>
-                <Row label="每日复习上限（留空=跟随预设）">
-                  <TextInput value={deckRev} placeholder={String(draft.dailyReview)} onChange={setDeckRev} />
+                <Row label="每日复习上限（留空=跟随方案）">
+                  <TextInput value={deckRev} placeholder={String(poolOpt.dailyReview)} onChange={setDeckRev} />
                 </Row>
                 <div className="opt-actions">
-                  <button className="btn sm" onClick={() => onSetDeckLimits(node.id, {
-                    dailyNew: deckNew.trim() === '' ? undefined : num(deckNew, draft.dailyNew),
-                    dailyReview: deckRev.trim() === '' ? undefined : num(deckRev, draft.dailyReview),
-                  })}>应用到当前分区</button>
+                  <button className="btn sm" onClick={() => onSetDeckLimits(poolRoot, {
+                    dailyNew: deckNew.trim() === '' ? undefined : num(deckNew, poolOpt.dailyNew),
+                    dailyReview: deckRev.trim() === '' ? undefined : num(deckRev, poolOpt.dailyReview),
+                  })}>应用到本池（{poolName}）</button>
                 </div>
               </>
             )}
@@ -267,11 +303,11 @@ export default function DeckOptionsPanel({
                   <TextInput value={todayRev} placeholder={String(lim.dailyReview)} onChange={setTodayRev} />
                 </Row>
                 <div className="opt-actions">
-                  <button className="btn sm" onClick={() => onSetTodayLimits(node.id, {
+                  <button className="btn sm" onClick={() => onSetTodayLimits(poolRoot, {
                     dailyNew: todayNew.trim() === '' ? undefined : num(todayNew, lim.dailyNew),
                     dailyReview: todayRev.trim() === '' ? undefined : num(todayRev, lim.dailyReview),
-                  })}>仅限今日生效</button>
-                  <button className="btn sm" onClick={() => onSetTodayLimits(node.id, {})}>清除今日临时设置</button>
+                  })}>仅限今日生效（本池）</button>
+                  <button className="btn sm" onClick={() => onSetTodayLimits(poolRoot, {})}>清除今日临时设置</button>
                 </div>
               </>
             )}

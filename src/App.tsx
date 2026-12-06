@@ -32,7 +32,7 @@ import type { DeckDefaults, DeckStateFile } from './storage/decks'
 import {
   loadDeckState, loadDeckDefaults, setCardOverride, setDeckPreset, clearDeckPreset, setDeckPaused,
   toggleSubscribe, resolveReviewIds, computeSubStates, effectiveOption, isDeckPaused, savePreset,
-  saveSharedPreset, setSharedDefault, setDeckLimits, setTodayLimits, bumpDaily, shareRoot,
+  makeSharedDefault, setSharedDefault, setDeckLimits, setTodayLimits, bumpDaily, shareRoot,
   clearDailyCounts, clearCardOverrides,
 } from './storage/decks'
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
@@ -896,12 +896,13 @@ export default function App() {
     await reload(vaultPath)
     notify('已改为跟随分区默认方案')
   }
-  /** 把方案写进知识库级方案库（所有用户可选/可继承） */
-  const doSaveSharedPreset = async (opt: DeckOption) => {
+  /** 把方案写进知识库并绑定为该分区的默认（一次原子写，避免半套配置被同步出去） */
+  const doMakeSharedDefault = async (nodeId: string, opt: DeckOption) => {
     if (!vaultPath) return
-    const next = await saveSharedPreset(storage, vaultPath, opt)
-    setDeckDefaults(next)
-    notify('已保存到分区默认方案库')
+    const { defaults } = await makeSharedDefault(storage, vaultPath, nodeId, opt)
+    setDeckDefaults(defaults)
+    await reload(vaultPath)
+    notify('已设为该分区的默认方案，其他账户订阅即套用')
   }
   /** 把方案设为某分区的默认（只影响知识库，不动其他人的个人绑定） */
   const doSetSharedDefault = async (nodeId: string, presetId: string | null) => {
@@ -915,7 +916,7 @@ export default function App() {
     if (!vaultPath) return
     await setDeckLimits(storage, vaultPath, userId, nodeId, limits)
     await reload(vaultPath)
-    notify('当前分区上限已更新')
+    notify('本池每日上限已更新')
   }
   const doSetTodayLimits = async (nodeId: string, limits: { dailyNew?: number; dailyReview?: number }) => {
     if (!vaultPath) return
@@ -1443,7 +1444,7 @@ export default function App() {
           onSetPreset={doSetPreset}
           onClearPreset={doClearPreset}
           onSavePreset={doSavePreset}
-          onSaveSharedPreset={doSaveSharedPreset}
+          onMakeSharedDefault={doMakeSharedDefault}
           onSetSharedDefault={doSetSharedDefault}
           onSetDeckLimits={doSetDeckLimits}
           onSetTodayLimits={doSetTodayLimits}

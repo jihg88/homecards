@@ -197,14 +197,30 @@ export interface DeckDefaults {
 
 const SHARED_PATH = 'deck-presets.json'
 
+/**
+ * 共享方案 id 一律加前缀。
+ *
+ * 踩过的坑：知识库默认方案原本和内置方案同名（都叫 opt-word）。而 `boundOption` 先查
+ * `state.presets[id]`（每个账户都有一份内置的 opt-word 副本），于是共享那条永远被本地副本挡住，
+ * 表现就是「在预览模式改了分区默认，所有人还是老数字」。
+ * 加了前缀后：内置 = opt-*，用户另存 = optXXXX，共享 = shared-*，三者互不相撞。
+ */
+const SHARED_ID_PREFIX = 'shared-'
+export function sharedPresetId(id: string): string {
+  return id.startsWith(SHARED_ID_PREFIX) ? id : `${SHARED_ID_PREFIX}${id}`
+}
+
 const emptyDefaults = (): DeckDefaults => ({ version: 1, presets: {}, defaults: {} })
 
 export async function loadDeckDefaults(storage: VaultStorage, root: string): Promise<DeckDefaults> {
   try {
     const raw = JSON.parse(await storage.read(join(root, SHARED_PATH))) as Partial<DeckDefaults>
     const presets: Record<string, DeckOption> = {}
-    for (const [id, p] of Object.entries(raw.presets ?? {})) {
+    const rename: Record<string, string> = {}
+    for (const [key, p] of Object.entries(raw.presets ?? {})) {
       if (!p) continue
+      const id = sharedPresetId(key)
+      if (id !== key) rename[key] = id
       const base0 = defaultDeckOption()
       presets[id] = {
         ...base0, ...p, id,
@@ -212,7 +228,10 @@ export async function loadDeckDefaults(storage: VaultStorage, root: string): Pro
         learningSteps: Array.isArray(p.learningSteps) && p.learningSteps.length ? p.learningSteps : base0.learningSteps,
       }
     }
-    return { version: 1, presets, defaults: { ...(raw.defaults ?? {}) } }
+    // 旧数据里 defaults 指向无前缀 id，跟着改名（下次写盘即固化）
+    const defaults: Record<string, string> = {}
+    for (const [nodeId, pid] of Object.entries(raw.defaults ?? {})) defaults[nodeId] = rename[pid] ?? pid
+    return { version: 1, presets, defaults }
   } catch {
     return emptyDefaults()
   }
@@ -234,8 +253,26 @@ async function mutateDeckDefaults(
   })
 }
 
-export async function saveSharedPreset(storage: VaultStorage, root: string, opt: DeckOption): Promise<DeckDefaults> {
-  return mutateDeckDefaults(storage, root, (d) => { d.presets[opt.id] = opt })
+export async function saveSharedPreset(storage: VaultStorage, root: string, opt: DeckOption): Promise<{ defaults: DeckDefaults; id: string }> {
+  const id = sharedPresetId(opt.id)
+  const d = await mutateDeckDefaults(storage, root, (s) => { s.presets[id] = { ...opt, id } })
+  return { defaults: d, id }
+}
+
+/**
+ * 「把这个方案设为该分区的默认」= 写进知识库方案库 + 绑定分区，一次写盘。
+ * 分两步写（先存方案、再绑默认）中间会短暂出现「方案在但没绑」的中间态，
+ * 别的设备恰好此时同步过去就会看到半套配置，所以合成一个原子操作。
+ */
+export async function makeSharedDefault(
+  storage: VaultStorage, root: string, nodeId: string, opt: DeckOption,
+): Promise<{ defaults: DeckDefaults; id: string }> {
+  const id = sharedPresetId(opt.id)
+  const d = await mutateDeckDefaults(storage, root, (s) => {
+    s.presets[id] = { ...opt, id }
+    s.defaults[nodeId] = id
+  })
+  return { defaults: d, id }
 }
 
 export async function setSharedDefault(storage: VaultStorage, root: string, nodeId: string, presetId: string | null): Promise<DeckDefaults> {
