@@ -6,6 +6,7 @@ import {
   appendUserReview, dropUserCardState, loadUserReviewLogs, loadUserStates, migrateDefaultUser, saveUserCardState,
 } from './users'
 import { readRegistryForUsers } from './users'
+import { isConflictName } from './conflicts'
 
 export const DEFAULT_TREE: Tree = {
   version: 1,
@@ -80,7 +81,7 @@ export async function ensureVault(storage: VaultStorage, root: string): Promise<
   // 仅在全新库写入一次示例卡片；用标记文件避免删光后被重新塞回
   if (!(await storage.exists(join(root, 'initialized.flag')))) {
     const names = await storage.list(join(root, 'cards'))
-    if (!names.some((n) => n.endsWith('.json'))) {
+    if (!names.some((n) => n.endsWith('.json') && !isConflictName(n))) {
       for (const card of SAMPLE_CARDS) {
         await storage.write(join(root, 'cards', `${card.id}.json`), JSON.stringify(card, null, 2))
       }
@@ -112,7 +113,10 @@ export async function loadVault(storage: VaultStorage, root: string, userId = 'u
     ],
   }
   const names = await storage.list(join(root, 'cards'))
-  const paths = names.filter((n) => n.endsWith('.json')).map((n) => join(root, 'cards', n))
+  // 跳过 Syncthing 冲突副本：它们与正式卡片同 id，读进来会变成重复卡片
+  const paths = names
+    .filter((n) => n.endsWith('.json') && !isConflictName(n))
+    .map((n) => join(root, 'cards', n))
   // 整目录批量读：手机桥接按文件往返，300 多张卡逐个读要好几秒
   const raw = storage.readMany
     ? await storage.readMany(paths)

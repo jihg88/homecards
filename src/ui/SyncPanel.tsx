@@ -4,6 +4,8 @@ import {
   PRESET_ANDROID_PATH, type SyncConfig,
 } from '../storage/sync'
 import { IS_ANDROID } from '../storage/androidBridge'
+import { getStorage } from '../storage/VaultStorage'
+import { listConflicts, quarantineConflicts, type ConflictItem } from '../storage/conflicts'
 import PairingCard from './PairingCard'
 
 interface Props {
@@ -26,11 +28,46 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
   // 防呆：设备 ID 是 8 段 Base32（形如 XXXXXXX-XXXXXXX-...），API Key 是随机字符串
   const looksLikeDeviceId = /^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/i.test(cfg.apiKey.replace(/\s/g, ''))
 
+  const [conflicts, setConflicts] = useState<ConflictItem[] | null>(null)
+  const [cleaning, setCleaning] = useState(false)
+
+  /** 扫描冲突副本：它们不会被当成卡片读，但要让孩子看到「有几份、可以收起来」 */
+  const scanConflicts = useCallback(async () => {
+    try {
+      const st = getStorage()
+      const root = await st.getVaultPath()
+      if (!root) { setConflicts([]); return }
+      setConflicts(await listConflicts(st, root))
+    } catch {
+      setConflicts(null)
+    }
+  }, [])
+
+  /** 不做删除：统一移进 vault/.conflicts/<时间戳>/，另一版改动随时能翻回来 */
+  const cleanConflicts = async () => {
+    setCleaning(true)
+    try {
+      const st = getStorage()
+      const root = await st.getVaultPath()
+      if (!root) return
+      const r = await quarantineConflicts(st, root)
+      setMsg(
+        r.moved
+          ? `已把 ${r.moved} 个冲突副本收进 ${r.dir}（没删，需要时可以翻回来）${r.failed ? `，${r.failed} 个失败` : ''}`
+          : '没有可清理的冲突副本',
+      )
+      await scanConflicts()
+    } finally {
+      setCleaning(false)
+    }
+  }
+
   const refresh = useCallback(async () => {
     const up = await probeService(cfg)
     setServiceUp(up)
     setStatus(await syncStatus(cfg))
-  }, [cfg])
+    void scanConflicts()
+  }, [cfg, scanConflicts])
 
   useEffect(() => { void refresh() }, [refresh])
 
@@ -180,6 +217,19 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
             </div>
           )}
           {status?.syncing && <div className="progress" style={{ margin: '10px 0' }}><div style={{ width: '45%' }} /></div>}
+          {conflicts && conflicts.length > 0 && (
+            <div className="sync-offline conflict">
+              <b>{conflicts.length} 个冲突副本</b>
+              <span className="hint">
+                两台设备离线时都改过同一个文件，Syncthing 就把其中一版改名留成
+                <code> .sync-conflict-… </code>。这些副本<b>不会</b>被当成卡片或用户读进来，
+                只是占地方。点右边收进隔离区（不删除，随时可翻回来）。
+              </span>
+              <button className="btn sm primary" onClick={() => void cleanConflicts()} disabled={cleaning}>
+                {cleaning ? '处理中…' : '收进隔离区'}
+              </button>
+            </div>
+          )}
           {serviceUp === true && !cfg.apiKey && (
             <div className="sync-offline">
               <b>服务在跑，但还没填这台设备的 API Key</b>
@@ -244,7 +294,7 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
               <li>电脑网页把「HomeCards 知识库」共享给手机；手机 Syncthing-Fork 弹「新文件夹」→ 接受。
                 <b>路径必须选</b> <code>{PRESET_ANDROID_PATH}</code>（文件管理器里显示为「内部存储/HomeCards/vault」），
                 <b>不要点弹窗里的「使用默认路径」</b>——那是电脑的 Windows 路径，手机上没有。文件夹 ID 保持 <code>homecards</code>。</li>
-              <li>等手机端同步到 100%（电脑 301 个文件全部到位），再打开 HomeCards App。App 检测到空目录会停在「等待电脑端同步」，
+              <li>等手机端同步到 100%（电脑上全部文件到位），再打开 HomeCards App。App 检测到空目录会停在「等待电脑端同步」，
                 不会自己造空库。确认同步完点「重新检查」即可进入。</li>
               <li>各设备填<b>自己</b>的 API Key（每台设备都不一样，在各自 Syncthing 的「操作 → 显示 API 密钥」或 Syncthing-Fork「☰ → 设置 → Syncthing 选项 → Syncthing API key」里复制）。
                 服务地址两端保持 <code>127.0.0.1:8384</code>。</li>

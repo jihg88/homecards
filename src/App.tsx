@@ -1063,6 +1063,16 @@ export default function App() {
           }}>重新检查</button>
           <button className="btn" onClick={async () => {
             if (!vaultPath) return
+            // 这一步是「平行空库」的源头：一旦先造了空库再把它加进 Syncthing，
+            // 就会和电脑上那个真正有数据的文件夹撞成两个同名不同 ID 的库，永远同步不到一起。
+            const ok = window.confirm(
+              '只给这台手机单独用、永远不和电脑同步，才需要这一步。\n\n' +
+              '如果是要和电脑/其他手机共用同一批卡片：请不要点「确定」，' +
+              '回到 Syncthing-Fork 确认已经接受电脑共享的「HomeCards 知识库」，' +
+              '等它同步完再点「重新检查」。\n\n' +
+              '确定要在这台手机上新建一个空库吗？',
+            )
+            if (!ok) return
             setLoading(true)
             await reload(vaultPath)   // 主动初始化一份空库（独立使用场景）
             setWaitingSync(false)
