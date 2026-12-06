@@ -1068,11 +1068,16 @@ export default function App() {
             setWaitingSync(false)
             setLoading(false)
           }}>这台手机独立使用，创建空库</button>
+          {/* 首次没同步过来时，家长需要就地看服务状态，不必先造空库才能进设置 */}
+          <button className="btn" onClick={() => setSyncOpen(true)}>同步设置 / 查看服务状态</button>
         </div>
         <p className="hint" style={{ marginTop: 24 }}>
           首次使用：Syncthing-Fork 里添加电脑设备 ID → 电脑网页接受 → 电脑共享「HomeCards 知识库」→
           手机接受，路径选 <code>内部存储/HomeCards/vault</code>，等进度到 100% 再点「重新检查」。
         </p>
+        {syncOpen && vaultPath && (
+          <SyncPanel onClose={() => setSyncOpen(false)} onSynced={() => { void reload(vaultPath) }} />
+        )}
       </div>
     )
   }

@@ -28,3 +28,6 @@ docs/
 # 同步凭据/本机设备信息（含隐私，绝不入库）
 syncthing-info.txt
 syncthing-device-id.txt
+
+# 内置的第三方安装包（19MB 二进制，不入库；构建前放到该路径）
+android/app/src/main/assets/syncthing-fork.apk

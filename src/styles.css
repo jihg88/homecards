@@ -646,3 +646,22 @@ img { max-width: 100%; }
 }
 .sync-offline .hint { flex: 1 1 220px; margin: 0; }
 .sync-offline b { color: #c2410c; }
+
+/* —— 欢迎/等待同步页 —— */
+/* 360dp 窄屏上路径串会顶出屏幕，必须允许任意断行 */
+.welcome code { word-break: break-all; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .welcome { margin: 5vh 12px; padding: 22px 18px; }
+  .welcome h1 { font-size: 22px; }
+  .welcome p { font-size: 14px; }
+  .welcome-actions { flex-direction: column; }
+  .welcome-actions .btn { width: 100%; }
+}
+
+/* —— 弹窗底部按钮在窄屏上等宽换行，主按钮独占一行 —— */
+@media (max-width: 720px) {
+  .modal-foot { flex-wrap: wrap; }
+  .modal-foot .spacer { display: none; }
+  .modal-foot .btn { flex: 1 1 0; min-width: 0; justify-content: center; padding-left: 6px; padding-right: 6px; white-space: nowrap; }
+  .modal-foot .btn.primary { flex: 2 1 0; }
+}

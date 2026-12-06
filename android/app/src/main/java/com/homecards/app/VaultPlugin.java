@@ -20,6 +20,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -131,6 +139,190 @@ public class VaultPlugin extends Plugin {
         JSObject o = new JSObject();
         o.put("installed", found);
         call.resolve(o);
+    }
+
+    /** 用系统浏览器打开一个链接（用于「去下载 Syncthing-Fork」这类引导） */
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || url.isEmpty()) {
+            call.reject("缺少 url");
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("打开链接失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 安装内置的 Syncthing-Fork 安装包（打包在 APK 的 assets/syncthing-fork.apk 里）。
+     * 国内大部分网络连不上 F-Droid / GitHub，手机端自己上网下载经常失败，所以直接内置一份。
+     */
+    @PluginMethod
+    public void installSyncApp(PluginCall call) {
+        JSObject o = new JSObject();
+        try {
+            android.content.Context ctx = getContext();
+            for (String pkg : SYNCTHING_PACKAGES) {
+                try {
+                    ctx.getPackageManager().getPackageInfo(pkg, 0);
+                    o.put("installed", true);
+                    o.put("needsPermission", false);
+                    call.resolve(o);
+                    return;
+                } catch (Exception ignored) {
+                }
+            }
+
+            // Android 8+ 需要「安装未知应用」授权，否则安装器会被系统拒绝
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.getPackageManager().canRequestPackageInstalls()) {
+                try {
+                    Intent s = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.getPackageName()));
+                    s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(s);
+                } catch (Exception ignored) {
+                }
+                o.put("installed", false);
+                o.put("needsPermission", true);
+                call.resolve(o);
+                return;
+            }
+
+            File out = new File(ctx.getCacheDir(), "syncthing-fork.apk");
+            java.io.InputStream in = ctx.getAssets().open("syncthing-fork.apk");
+            FileOutputStream fos = new FileOutputStream(out);
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+            fos.close();
+            in.close();
+
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", out);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+
+            o.put("installed", false);
+            o.put("needsPermission", false);
+            o.put("launched", true);
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("安装同步组件失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 访问本机 Syncthing 的 REST 接口（原始 HTTP，不经过 WebView）。
+     * 必须放在原生层的原因有两个：
+     * 1) Syncthing 不返回 CORS 头，页面(https://localhost) fetch 会被浏览器拦掉；
+     * 2) Syncthing-Fork 默认开启「Web GUI 使用 HTTPS」，HTTP 请求会被 307 重定向到 https://127.0.0.1:8384，
+     *    而它用的是自签证书，CapacitorHttp / WebView 都会因证书不受信拒绝。这里对回环地址放宽证书校验并自动跟随重定向。
+     */
+    @PluginMethod
+    public void httpRequest(PluginCall call) {
+        final String url = call.getString("url");
+        final String method = call.getString("method", "GET");
+        final JSObject headers = call.getObject("headers");
+        final String body = call.getString("body");
+        if (url == null || url.isEmpty()) {
+            call.reject("缺少 url");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                String current = url;
+                int hops = 0;
+                while (true) {
+                    HttpURLConnection conn = openConnection(current, method, headers, body);
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400 && hops < 3) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) break;
+                        current = loc.startsWith("http") ? loc : new java.net.URL(new java.net.URL(current), loc).toString();
+                        hops++;
+                        continue;
+                    }
+                    InputStream is = (code >= 400) ? conn.getErrorStream() : conn.getInputStream();
+                    String text = readAll(is);
+                    conn.disconnect();
+                    JSObject o = new JSObject();
+                    o.put("status", code);
+                    o.put("body", text);
+                    o.put("finalUrl", current);
+                    call.resolve(o);
+                    return;
+                }
+                JSObject o = new JSObject();
+                o.put("status", 0);
+                o.put("body", "重定向次数过多");
+                call.resolve(o);
+            } catch (Exception e) {
+                JSObject o = new JSObject();
+                o.put("status", 0);
+                o.put("body", e.getMessage() == null ? e.toString() : e.getMessage());
+                call.resolve(o);
+            }
+        }).start();
+    }
+
+    private HttpURLConnection openConnection(String url, String method, JSObject headers, String body) throws Exception {
+        java.net.URL u = new java.net.URL(url);
+        boolean loopback = "127.0.0.1".equals(u.getHost()) || "localhost".equals(u.getHost());
+        HttpURLConnection conn;
+        if ("https".equalsIgnoreCase(u.getProtocol()) && loopback) {
+            // 仅对回环地址放宽证书校验：Syncthing-Fork 的 GUI 是自签证书
+            SSLContext ctxSsl = SSLContext.getInstance("TLS");
+            ctxSsl.init(null, new TrustManager[]{
+                    new X509TrustManager() {
+                        public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
+                        public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
+                        public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+                    }
+            }, new java.security.SecureRandom());
+            conn = (HttpsURLConnection) u.openConnection();
+            ((HttpsURLConnection) conn).setSSLSocketFactory(ctxSsl.getSocketFactory());
+            ((HttpsURLConnection) conn).setHostnameVerifier((h, s) -> true);
+        } else {
+            conn = (HttpURLConnection) u.openConnection();
+        }
+        conn.setRequestMethod(method);
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(3000);
+        conn.setReadTimeout(8000);
+        if (headers != null) {
+            java.util.Iterator<String> it = headers.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                try {
+                    conn.setRequestProperty(k, headers.getString(k));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (body != null && !body.isEmpty() && !"GET".equals(method)) {
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        return conn;
+    }
+
+    private String readAll(InputStream is) throws Exception {
+        if (is == null) return "";
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+        is.close();
+        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
     }
 
     @PluginMethod

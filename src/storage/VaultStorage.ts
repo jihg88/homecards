@@ -43,6 +43,12 @@ export interface HomeCardsAPI {
   /** 手机端：唤起 Syncthing-Fork（用户点了才会跳，系统不允许后台拉起） */
   launchSyncthing?(): Promise<{ launched: boolean; packageName?: string }>
   isSyncthingInstalled?(): Promise<boolean>
+  /** 手机端：用系统浏览器打开链接 */
+  openUrl?(url: string): Promise<void>
+  /** 手机端：安装内置的 Syncthing-Fork（打包在 APK 里，不依赖外网） */
+  installSyncApp?(): Promise<{ installed: boolean; needsPermission: boolean; launched?: boolean }>
+  /** 手机端：原生发 HTTP（绕过 CORS，并自动跟随 http→https 与自签证书） */
+  httpRequest?(o: { url: string; method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string; finalUrl?: string }>
 }
 
 declare global {

@@ -45,17 +45,33 @@ async function httpText(
   method: 'GET' | 'POST',
   headers?: Record<string, string>,
 ): Promise<{ status: number; text: string }> {
+  // 手机端优先走 Vault 插件的原生 HTTP：Syncthing 无 CORS 头，且 Syncthing-Fork 默认把 GUI 重定向到
+  // 自签证书的 https://127.0.0.1:8384，只有原生层能同时处理这两件事。
+  const native = window.homeCardsAPI?.httpRequest
+  if (native) {
+    try {
+      const r = await native({ url, method, headers })
+      return { status: r.status, text: r.body ?? '' }
+    } catch (e) {
+      return { status: 0, text: e instanceof Error ? e.message : String(e) }
+    }
+  }
   if (Capacitor.isNativePlatform()) {
-    const res = await CapacitorHttp.request({
-      url,
-      method,
-      headers,
-      responseType: 'text',
-      connectTimeout: 2500,
-      readTimeout: 8000,
-    })
-    const data = res.data
-    return { status: res.status, text: typeof data === 'string' ? data : JSON.stringify(data ?? '') }
+    try {
+      const res = await CapacitorHttp.request({
+        url,
+        method,
+        headers,
+        responseType: 'text',
+        connectTimeout: 2500,
+        readTimeout: 8000,
+      })
+      const data = res.data
+      return { status: res.status, text: typeof data === 'string' ? data : JSON.stringify(data ?? '') }
+    } catch (e) {
+      // 原生层连不上时是 reject（如 "Failed to connect to /127.0.0.1:8384"），统一成 status 0 交给上层给友好文案
+      return { status: 0, text: e instanceof Error ? e.message : String(e) }
+    }
   }
   const res = await fetch(url, { method, headers })
   return { status: res.status, text: await res.text() }
@@ -66,7 +82,9 @@ async function api<T>(cfg: SyncConfig, path: string, method: 'GET' | 'POST' = 'G
   if (res.status === 403) {
     throw new Error('403：API Key 不正确。注意「设备 ID」不是 API Key —— 请到 Syncthing 网页「操作 → 显示 API 密钥」复制本机那一串随机字符')
   }
-  if (res.status === 0) throw new Error('连不上本机 Syncthing：服务没启动，或它没监听 127.0.0.1:8384')
+  if (res.status === 0) {
+    throw new Error(`连不上本机 Syncthing（${res.text || '连接被拒'}）：服务没启动，或它的网页界面没监听 127.0.0.1:8384`)
+  }
   if (res.status < 200 || res.status >= 300) throw new Error(`Syncthing ${res.status}：请确认已启动且 API Key 正确`)
   return (res.text ? JSON.parse(res.text) : {}) as T
 }
@@ -128,7 +146,8 @@ export async function triggerSync(cfg: SyncConfig): Promise<void> {
 export async function probeService(cfg: SyncConfig): Promise<boolean> {
   try {
     const res = await httpText(`${cfg.host.replace(/\/$/, '')}/rest/noauth/health`, 'GET')
-    return res.status >= 200 && res.status < 300
+    // 3xx 也算「服务活着」：Syncthing-Fork 默认把 HTTP 重定向到 https，跟随失败时仍能据此判断
+    return res.status > 0 && res.status < 400
   } catch {
     return false
   }

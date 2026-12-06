@@ -21,6 +21,7 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [serviceUp, setServiceUp] = useState<boolean | null>(null)
+  const [installed, setInstalled] = useState<boolean | null>(null)
   const [pairOpen, setPairOpen] = useState(false)
   // 防呆：设备 ID 是 8 段 Base32（形如 XXXXXXX-XXXXXXX-...），API Key 是随机字符串
   const looksLikeDeviceId = /^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/i.test(cfg.apiKey.replace(/\s/g, ''))
@@ -32,6 +33,20 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
   }, [cfg])
 
   useEffect(() => { void refresh() }, [refresh])
+
+  // 设置即改即存，省掉一个「保存设置」按钮（手机上底部按钮太多会挤成两行）
+  useEffect(() => { saveSyncConfig(cfg) }, [cfg])
+
+  // 手机上先问清楚：Syncthing-Fork 到底装没装，提示语差别很大
+  useEffect(() => {
+    if (!IS_ANDROID) return
+    let alive = true
+    ;(async () => {
+      const ok = await window.homeCardsAPI?.isSyncthingInstalled?.()
+      if (alive) setInstalled(typeof ok === 'boolean' ? ok : null)
+    })()
+    return () => { alive = false }
+  }, [])
 
   // 电脑端自动补全 API Key / 文件夹 ID（本机 config.xml 能直接读，不必手工粘贴）
   useEffect(() => {
@@ -69,6 +84,28 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
       }
     } else {
       setMsg('没找到 Syncthing-Fork，请先安装（F-Droid 或 GitHub Releases）')
+    }
+  }
+
+  /** 手机端：安装 APK 里内置的 Syncthing-Fork（不依赖外网下载） */
+  const installSync = async () => {
+    setMsg('正在准备内置安装包…')
+    const r = await window.homeCardsAPI?.installSyncApp?.()
+    if (!r) { setMsg('这台设备不支持自动安装，请手动装 Syncthing-Fork'); return }
+    if (r.needsPermission) {
+      setMsg('请先允许「安装未知应用」，回到这里再点一次「安装内置同步组件」')
+      return
+    }
+    setMsg('已调起系统安装器：勾选底部「已了解应用的风险检测结果」，再点「继续安装」')
+    // 装完后自动探到并刷新状态，最多等 90 秒
+    for (let i = 0; i < 45; i++) {
+      await new Promise((res) => setTimeout(res, 2000))
+      const ok = await window.homeCardsAPI?.isSyncthingInstalled?.()
+      if (ok) {
+        setInstalled(true)
+        setMsg('同步组件已装好，去 Syncthing-Fork 里配对，然后回来点刷新')
+        return
+      }
     }
   }
 
@@ -120,15 +157,26 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
           </div>
           {serviceUp === false && (
             <div className="sync-offline">
-              <b>同步服务没在运行</b>
+              <b>{IS_ANDROID && installed === false ? '这台手机还没装 Syncthing-Fork' : '同步服务没在运行'}</b>
               <span className="hint">
                 {IS_ANDROID
-                  ? '手机上的 Syncthing-Fork 没启动（被系统清掉了）。点右边唤起它，等它跑起来再同步。'
+                  ? installed === false
+                    ? '安装包已经打包在本 App 里，点一下就地安装，不用联网下载（国内连不上 F-Droid）。'
+                    : 'Syncthing-Fork 没在运行（多半被系统清掉了）。点右边唤起它，等它跑起来再同步。'
                   : '电脑上的 Syncthing 没起来，点右边由 App 启动它。'}
               </span>
-              <button className="btn sm primary" onClick={() => void wakeService()}>
-                {IS_ANDROID ? '唤醒 Syncthing-Fork' : '启动同步服务'}
-              </button>
+              {IS_ANDROID && installed === false ? (
+                <button
+                  className="btn sm primary"
+                  onClick={() => void installSync()}
+                >
+                  安装内置同步组件
+                </button>
+              ) : (
+                <button className="btn sm primary" onClick={() => void wakeService()}>
+                  {IS_ANDROID ? '唤醒 Syncthing-Fork' : '启动同步服务'}
+                </button>
+              )}
             </div>
           )}
           {status?.syncing && <div className="progress" style={{ margin: '10px 0' }}><div style={{ width: '45%' }} /></div>}
@@ -212,7 +260,6 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
         <div className="modal-foot">
           <button className="btn" onClick={refresh}>刷新状态</button>
           <button className="btn" onClick={() => setPairOpen(true)}>📇 配对卡</button>
-          <button className="btn" onClick={() => { saveSyncConfig(cfg); setMsg('设置已保存'); void refresh() }}>保存设置</button>
           <div className="spacer" />
           <button className="btn" onClick={onClose}>关闭</button>
           <button className="btn primary" onClick={doSync} disabled={busy}>{busy ? '同步中…' : '🔄 立即同步'}</button>
