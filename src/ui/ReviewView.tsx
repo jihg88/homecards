@@ -10,7 +10,8 @@ import Lightbox from './Lightbox'
 interface Props {
   queue: Card[]
   assetUrls: Record<string, string>
-  onRate: (card: Card, rating: Rating) => Promise<void> | void
+  /** 返回评分后的新卡片（用于判断是否仍处于学习阶段、需要在本次会话里再次出现） */
+  onRate: (card: Card, rating: Rating) => Promise<Card | void> | Card | void
   /** 只给当前这张卡加载图片/音频（7000 张卡不能全量读） */
   onNeedAssets?: (cards: Card[]) => void
   onExit: () => void
@@ -23,12 +24,22 @@ interface Props {
 
 const RATINGS: Rating[] = ['pass', 'uncertain', 'sure', 'mastered']
 
-export default function ReviewView({ queue, assetUrls, onNeedAssets, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard, autoSwap }: Props) {
+export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAssets, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard, autoSwap }: Props) {
+  /**
+   * 会话队列是动态的：答完仍在学习阶段（interval === 0）的卡会被追加到队尾，
+   * 在本轮里反复出现，直到「毕业」（间隔 ≥1 天，或按「简单」一步毕业）为止。
+   * 这样一次「学习」就能把当天的额度走完，不必反复点"开始学习"再抽一轮。
+   */
+  const [queue, setQueue] = useState<Card[]>(initialQueue)
   const [index, setIndex] = useState(0)
+  const [answered, setAnswered] = useState(0)
+  const [graduated, setGraduated] = useState(0)
+  const [looped, setLooped] = useState(0)
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const card = queue[index]
+  const remaining = Math.max(0, queue.length - index)
 
   // 只预读当前这一张（下一张点评分时再读），避免复习一开始就把整个队列的音频/图片都读进内存
   useEffect(() => { if (card) onNeedAssets?.([card]) }, [card, onNeedAssets])
@@ -53,7 +64,10 @@ export default function ReviewView({ queue, assetUrls, onNeedAssets, onRate, onE
       <div className="review">
         <div className="empty">
           <h2>本轮复习完成 🎉</h2>
-          <p>共复习 {queue.length} 张卡片。</p>
+          <p>
+            共作答 {answered} 次，{graduated} 张卡片毕业
+            {looped > 0 ? `（学习中的卡在本轮重复出现 ${looped} 次）` : ''}。
+          </p>
           <button className="btn primary" onClick={onExit}>返回浏览</button>
         </div>
       </div>
@@ -72,14 +86,24 @@ export default function ReviewView({ queue, assetUrls, onNeedAssets, onRate, onE
   /**
    * 评分必须等写入完成再翻页：以前是"点了就翻"，连点两下时两次写会重叠，
    * 后一次整份覆盖前一次 —— 表现就是某几张卡点了评分却没记上进度。
+   * 写完拿到新卡后：还在学习阶段（interval === 0）就追加到队尾，本轮再出现一次。
    */
   const rate = async (rating: Rating) => {
     if (saving) return
     setSaving(true)
     try {
-      await onRate(card, rating)
+      const next = await onRate(card, rating)
+      if (next) {
+        if (next.sched.interval === 0) {
+          setQueue((q) => [...q, next])
+          setLooped((n) => n + 1)
+        } else {
+          setGraduated((g) => g + 1)
+        }
+      }
     } finally {
       setSaving(false)
+      setAnswered((n) => n + 1)
       setIndex((i) => i + 1)
       setShowBack(false)
     }
@@ -89,7 +113,9 @@ export default function ReviewView({ queue, assetUrls, onNeedAssets, onRate, onE
     <div className="review">
       <div className="review-head">
         <span className="crumb">{memoryMode ? '记忆模式' : '常规复习'}</span>
-        <span className="substat">{Math.min(index + 1, queue.length)} / {queue.length}</span>
+        <span className="substat">
+          剩 {remaining} 张 · 已答 {answered} 次{looped > 0 ? ` · 再现 ${looped}` : ''}
+        </span>
         <div className="spacer" />
         {resolveAudio(card.transform?.audio, assetUrls) && (
           <button className="btn sm" title="重播发音" onClick={playAudio}>🔊 发音</button>
@@ -141,6 +167,12 @@ export default function ReviewView({ queue, assetUrls, onNeedAssets, onRate, onE
         </div>
       )}
       {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
+      {memoryMode && showBack && (
+        <p className="hint" style={{ textAlign: 'center', marginTop: 12 }}>
+          学习中的卡会在本轮末尾再次出现，反复答到间隔 ≥1 天（或按「简单」）为止；
+          间隔 ≥1 天的卡本轮不再出现。
+        </p>
+      )}
     </div>
   )
 }

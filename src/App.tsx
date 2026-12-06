@@ -865,6 +865,8 @@ export default function App() {
       // 还把"连点评分"的重叠窗口拉长（以前丢进度就是这么来的）。这里只更新这一张卡和日志。
       patchCard(next)
       setLogs((prev) => [...prev, log])
+      // 返回更新后的卡：复习界面据此判断它是否还在学习阶段，需要在本次会话里再出现一次
+      return next
     } catch (e) {
       notify(`评分保存失败：${e instanceof Error ? e.message : String(e)}`)
     }
