@@ -1,6 +1,6 @@
 // vault 读写助手：初始化、加载、保存
 import type { Card, NoteTypes, ReviewLog, Settings, Tree } from '../core/model'
-import { DEFAULT_AUTO_SWAP, DEFAULT_SETTINGS } from '../core/model'
+import { DEFAULT_AUTO_SWAP, DEFAULT_SETTINGS, defaultSched } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
 import {
   appendUserReview, dropUserCardState, loadUserReviewLogs, loadUserStates, migrateDefaultUser, saveUserCardState,
@@ -145,11 +145,14 @@ export async function loadVault(storage: VaultStorage, root: string, userId = 'u
   }))
   // 默认用户首次使用时，把卡片里原有的收藏/背诵/调度状态迁进个人状态文件
   if (userId === 'u-default') await migrateDefaultUser(storage, root, compat)
-  // 套用当前用户的个人状态；没有记录的卡保持卡片文件里的状态（兼容旧数据）
+  // 套用当前用户的个人状态。
+  // 没有记录的卡：默认用户沿用卡片文件里的状态（兼容旧数据）；其他用户一律按「未学习」处理 ——
+  // 卡片文件里的 sched 是上一次保存它的那个人的进度，新用户直接继承会出现「刚订阅就一堆到期复习」。
   const states = await loadUserStates(storage, root, userId)
   const migrated = compat.map((c) => {
     const s = states[c.id]
-    return s ? { ...c, favorite: s.favorite, inReview: s.inReview, sched: s.sched } : c
+    if (s) return { ...c, favorite: s.favorite, inReview: s.inReview, sched: s.sched }
+    return userId === 'u-default' ? c : { ...c, favorite: false, inReview: false, sched: defaultSched() }
   })
   migrated.sort((a, b) => (a.updated ?? '').localeCompare(b.updated ?? ''))
   return { tree, noteTypes, cards: migrated, settings: await loadSettings(storage, root), broken }

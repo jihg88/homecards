@@ -28,10 +28,11 @@ import { loadSyncConfig, saveSyncConfig, triggerSync, probeService, resolveLocal
 import { usePullToSync } from './ui/usePullToSync'
 import { APP_VERSION } from './core/version'
 import type { UserInfo } from './storage/users'
-import type { DeckStateFile } from './storage/decks'
+import type { DeckDefaults, DeckStateFile } from './storage/decks'
 import {
-  loadDeckState, setCardOverride, setDeckPreset, setDeckPaused, toggleSubscribe, resolveReviewIds,
-  computeSubStates, effectiveOption, isDeckPaused, savePreset, setDeckLimits, setTodayLimits, bumpDaily, shareRoot,
+  loadDeckState, loadDeckDefaults, setCardOverride, setDeckPreset, clearDeckPreset, setDeckPaused,
+  toggleSubscribe, resolveReviewIds, computeSubStates, effectiveOption, isDeckPaused, savePreset,
+  saveSharedPreset, setSharedDefault, setDeckLimits, setTodayLimits, bumpDaily, shareRoot,
   clearDailyCounts, clearCardOverrides,
 } from './storage/decks'
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
@@ -82,6 +83,8 @@ export default function App() {
     deckLimits: {}, todayLimits: {}, pausedDecks: [], cardOverrides: {},
     daily: { date: todayStr(), counts: {} },
   })
+  /** 知识库级分区默认方案（deck-presets.json），跟 tree.json 一起同步 */
+  const [deckDefaults, setDeckDefaults] = useState<DeckDefaults>({ version: 1, presets: {}, defaults: {} })
   const [syncOpen, setSyncOpen] = useState(false)
   const [optionsNode, setOptionsNode] = useState<TreeNode | null>(null)
   const [importOpen, setImportOpen] = useState(false)
@@ -154,9 +157,10 @@ export default function App() {
     const d = await loadVault(storage, root, uidToUse)
     // 不再整库加载资源：7000 张单词卡 / 500 张题图时，全量 base64 一次能把手机内存打满。
     // 现在只按"屏幕上看得到的那几张"按需加载（见 ensureAssets），已加载的保留不重复读。
-    const [reviewLogs, ds] = await Promise.all([
+    const [reviewLogs, ds, shared] = await Promise.all([
       loadReviewLogs(storage, root, uidToUse),
       loadDeckState(storage, root, uidToUse),
+      loadDeckDefaults(storage, root),
     ])
     // 订阅 + 卡片 override 计算 inReview（内存层派生，避免与订阅语义冲突）
     const parts: Record<string, string | null> = {}
@@ -165,6 +169,7 @@ export default function App() {
     const cards = d.cards.map((c) => ({ ...c, inReview: resolved.has(c.id) }))
     setData({ ...d, cards })
     setDeckState(ds)
+    setDeckDefaults(shared)
     setLogs(reviewLogs)
     setUsers(await listUsers(storage, root))
     return { ...d, cards }
@@ -830,13 +835,13 @@ export default function App() {
 
   /** 卡片所属分区的生效学习方案（向上继承最近祖先） */
   const optionForCard = (card: Card): DeckOption | undefined =>
-    data ? effectiveOption(deckState, data.tree, card.partition ?? '') : undefined
+    data ? effectiveOption(deckState, data.tree, card.partition ?? '', deckDefaults) : undefined
 
   /** 记忆模式：按各分区自己的上限与今日进度抽取队列 */
   const startMemoryStudy = (nodeId: string | null) => {
     if (!data) return
     setStudyNode(nodeId)
-    const { queue } = buildQueue(data.cards, data.tree, deckState, nodeId)
+    const { queue } = buildQueue(data.cards, data.tree, deckState, nodeId, { shared: deckDefaults })
     setReviewQueue(queue.length ? queue : cardsInBranch(data.cards, data.tree, nodeId).filter((c) => c.inReview))
     setReviewKey((k) => k + 1)
     navigate('review')
@@ -851,7 +856,7 @@ export default function App() {
       await saveCard(storage, vaultPath, next, deviceId, userId)
       await appendReview(storage, vaultPath, deviceId, log, userId)
       // 计入「共用池」的今日进度：只有首次学习算新卡、到期复习算复习
-      const poolRoot = card.partition ? shareRoot(deckState, data.tree, card.partition) : null
+      const poolRoot = card.partition ? shareRoot(deckState, data.tree, card.partition, deckDefaults) : null
       if (wasNew || wasReview) {
         const ds = await bumpDaily(storage, vaultPath, userId, poolRoot, wasNew ? 'new' : 'review')
         if (ds) setDeckState(ds)
@@ -883,6 +888,28 @@ export default function App() {
     await savePreset(storage, vaultPath, userId, opt)
     await reload(vaultPath)
     notify('学习方案已保存')
+  }
+  /** 清除我的绑定：该分区回到「跟随分区默认」 */
+  const doClearPreset = async (nodeId: string) => {
+    if (!vaultPath) return
+    await clearDeckPreset(storage, vaultPath, userId, nodeId)
+    await reload(vaultPath)
+    notify('已改为跟随分区默认方案')
+  }
+  /** 把方案写进知识库级方案库（所有用户可选/可继承） */
+  const doSaveSharedPreset = async (opt: DeckOption) => {
+    if (!vaultPath) return
+    const next = await saveSharedPreset(storage, vaultPath, opt)
+    setDeckDefaults(next)
+    notify('已保存到分区默认方案库')
+  }
+  /** 把方案设为某分区的默认（只影响知识库，不动其他人的个人绑定） */
+  const doSetSharedDefault = async (nodeId: string, presetId: string | null) => {
+    if (!vaultPath) return
+    const next = await setSharedDefault(storage, vaultPath, nodeId, presetId)
+    setDeckDefaults(next)
+    await reload(vaultPath)
+    notify(presetId ? '已设为该分区的默认方案' : '已取消该分区的默认方案')
   }
   const doSetDeckLimits = async (nodeId: string, limits: { dailyNew?: number; dailyReview?: number }) => {
     if (!vaultPath) return
@@ -1051,7 +1078,7 @@ export default function App() {
     if (!ok) return
     const ids = descendantsOf(data.tree, nodeId)
     const pools = new Set<string>()
-    for (const id of ids) pools.add(shareRoot(deckState, data.tree, id))
+    for (const id of ids) pools.add(shareRoot(deckState, data.tree, id, deckDefaults))
     await clearDailyCounts(storage, vaultPath, userId, [...pools])
     await reload(vaultPath)
     notify('已清空今日学习记录')
@@ -1073,7 +1100,7 @@ export default function App() {
     await bulkResetUserSched(storage, vaultPath, userId, Object.fromEntries(cards.map((c) => [c.id, sched])))
     await clearCardOverrides(storage, vaultPath, userId, cards.map((c) => c.id))
     const pools = new Set<string>()
-    for (const c of cards) if (c.partition) pools.add(shareRoot(deckState, data.tree, c.partition))
+    for (const c of cards) if (c.partition) pools.add(shareRoot(deckState, data.tree, c.partition, deckDefaults))
     await clearDailyCounts(storage, vaultPath, userId, [...pools])
     await reload(vaultPath)
     notify(`已重置 ${cards.length} 张卡片的学习进度`)
@@ -1252,6 +1279,7 @@ export default function App() {
           onDelete={deleteNode}
           subStates={subStates}
           onToggleSubscribe={doToggleSubscribe}
+          onOpenOptions={setOptionsNode}
         />}
 
         <main className="content" ref={setContentEl}>
@@ -1268,6 +1296,7 @@ export default function App() {
               tree={data.tree}
               cards={data.cards}
               deckState={deckState}
+              deckDefaults={deckDefaults}
               onStudy={startMemoryStudy}
               onToggleSubscribe={doToggleSubscribe}
               onOpenOptions={setOptionsNode}
@@ -1409,9 +1438,13 @@ export default function App() {
           node={optionsNode}
           tree={data.tree}
           deckState={deckState}
+          shared={deckDefaults}
           onClose={() => setOptionsNode(null)}
           onSetPreset={doSetPreset}
+          onClearPreset={doClearPreset}
           onSavePreset={doSavePreset}
+          onSaveSharedPreset={doSaveSharedPreset}
+          onSetSharedDefault={doSetSharedDefault}
           onSetDeckLimits={doSetDeckLimits}
           onSetTodayLimits={doSetTodayLimits}
           onTogglePause={doTogglePause}

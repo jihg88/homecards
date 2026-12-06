@@ -3,12 +3,13 @@ import type { Card, Tree, TreeNode } from '../core/model'
 import { todayStr } from '../core/model'
 import { sortedNodes } from '../core/filter'
 import { deckStats, type DeckStats } from '../core/studyQueue'
-import { computeSubStates, isDeckPaused, type DeckStateFile } from '../storage/decks'
+import { computeSubStates, isDeckPaused, optionSource, type DeckDefaults, type DeckStateFile } from '../storage/decks'
 
 interface Props {
   tree: Tree
   cards: Card[]
   deckState: DeckStateFile
+  deckDefaults?: DeckDefaults
   onStudy: (nodeId: string | null) => void
   onToggleSubscribe: (nodeId: string, on: boolean) => void
   onOpenOptions: (node: TreeNode) => void
@@ -20,7 +21,7 @@ const LS_KEY = 'hc:memoryExpanded'
 interface Row { node: TreeNode; depth: number; stat: DeckStats }
 
 export default function MemoryView({
-  tree, cards, deckState, onStudy, onToggleSubscribe, onOpenOptions, onTogglePause,
+  tree, cards, deckState, deckDefaults, onStudy, onToggleSubscribe, onOpenOptions, onTogglePause,
 }: Props) {
   const today = todayStr()
   const [expanded, setExpanded] = useState<Set<string>>(() => {
@@ -30,9 +31,9 @@ export default function MemoryView({
   const subStates = useMemo(() => computeSubStates(tree, deckState), [tree, deckState])
   const statMap = useMemo(() => {
     const m: Record<string, DeckStats> = {}
-    for (const n of tree.nodes) m[n.id] = deckStats(cards, tree, deckState, n.id, today)
+    for (const n of tree.nodes) m[n.id] = deckStats(cards, tree, deckState, n.id, { today, shared: deckDefaults })
     return m
-  }, [cards, tree, deckState, today])
+  }, [cards, tree, deckState, deckDefaults, today])
 
   // 总览：把各顶层分区（含子孙）配额内可用量相加
   const allStat = useMemo(() => {
@@ -144,7 +145,9 @@ export default function MemoryView({
         )}
       </div>
       <p className="hint" style={{ marginTop: 14 }}>
-        每个分区独立计算每日上限；未绑定方案的分区自动继承上级方案。点 ⚙ 可切换方案、调整当前分区或仅限今日上限、暂停计划。
+        每个分区独立计算每日上限；未绑定方案的分区自动继承上级方案（含预览模式里配的「分区默认方案」）。点 ⚙ 可切换方案、调整上限、暂停计划。
+        <br />
+        同名方案开启「子分区共用上限」时，整棵子树的今日任务合在一起算（英语单词 30 个 / 天就是这种）。
       </p>
 
       {/* 订阅/暂停快捷入口：只对已订阅分区显示暂停切换 */}

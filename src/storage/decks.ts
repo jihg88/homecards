@@ -182,28 +182,132 @@ export function resolveReviewIds(
   return result
 }
 
+/**
+ * 知识库级「分区默认学习方案」：跟 tree.json 一起同步，不分用户。
+ * 场景：家长在预览模式给「小学/数学/英语单词」配好方案，孩子新建账户订阅后直接沿用，
+ * 不用每个账户再点一遍；想微调就在自己账户里改（改动只落在自己的 decks.json）。
+ */
+export interface DeckDefaults {
+  version: number
+  /** 知识库级方案库（所有用户可见、可套用） */
+  presets: Record<string, DeckOption>
+  /** 分区 -> 默认方案 id */
+  defaults: Record<string, string>
+}
+
+const SHARED_PATH = 'deck-presets.json'
+
+const emptyDefaults = (): DeckDefaults => ({ version: 1, presets: {}, defaults: {} })
+
+export async function loadDeckDefaults(storage: VaultStorage, root: string): Promise<DeckDefaults> {
+  try {
+    const raw = JSON.parse(await storage.read(join(root, SHARED_PATH))) as Partial<DeckDefaults>
+    const presets: Record<string, DeckOption> = {}
+    for (const [id, p] of Object.entries(raw.presets ?? {})) {
+      if (!p) continue
+      const base0 = defaultDeckOption()
+      presets[id] = {
+        ...base0, ...p, id,
+        name: p.name ?? base0.name,
+        learningSteps: Array.isArray(p.learningSteps) && p.learningSteps.length ? p.learningSteps : base0.learningSteps,
+      }
+    }
+    return { version: 1, presets, defaults: { ...(raw.defaults ?? {}) } }
+  } catch {
+    return emptyDefaults()
+  }
+}
+
+async function writeDeckDefaults(storage: VaultStorage, root: string, d: DeckDefaults): Promise<void> {
+  await storage.write(join(root, SHARED_PATH), JSON.stringify(d))
+}
+
+/** 读改写同一把锁：面板里「保存方案」和「设为分区默认」往往连着点两下，不加锁会互相覆盖 */
+async function mutateDeckDefaults(
+  storage: VaultStorage, root: string, fn: (d: DeckDefaults) => void,
+): Promise<DeckDefaults> {
+  return serial(queueKey(root, '', 'deck-defaults'), async () => {
+    const d = await loadDeckDefaults(storage, root)
+    fn(d)
+    await writeDeckDefaults(storage, root, d)
+    return d
+  })
+}
+
+export async function saveSharedPreset(storage: VaultStorage, root: string, opt: DeckOption): Promise<DeckDefaults> {
+  return mutateDeckDefaults(storage, root, (d) => { d.presets[opt.id] = opt })
+}
+
+export async function setSharedDefault(storage: VaultStorage, root: string, nodeId: string, presetId: string | null): Promise<DeckDefaults> {
+  return mutateDeckDefaults(storage, root, (d) => {
+    if (presetId) {
+      d.defaults[nodeId] = presetId
+    } else {
+      delete d.defaults[nodeId]
+    }
+  })
+}
+
+/** 分区当前绑定的方案（用户绑定优先，其次知识库分区默认） */
+function boundOption(state: DeckStateFile, nodeId: string, shared?: DeckDefaults): DeckOption | undefined {
+  const uid = state.deckPreset[nodeId]
+  if (uid) {
+    const p = state.presets[uid] ?? shared?.presets[uid]
+    if (p) return p
+  }
+  const sid = shared?.defaults[nodeId]
+  if (sid) {
+    const p = shared?.presets[sid] ?? state.presets[sid]
+    if (p) return p
+  }
+  return undefined
+}
+
 // ---- 学习方案 ----
 type TreeLike = { nodes: { id: string; parent: string | null }[] }
 
-/** 分区生效的方案：自身绑定优先，否则向上继承最近祖先，都没有用默认 */
-export function effectiveOption(state: DeckStateFile, tree: TreeLike, nodeId: string): DeckOption {
+/**
+ * 分区生效的方案：用户自己和祖先的绑定优先；都没有则用知识库的分区默认（同层或最近祖先）；
+ * 最后才是内置默认。
+ */
+export function effectiveOption(state: DeckStateFile, tree: TreeLike, nodeId: string, shared?: DeckDefaults): DeckOption {
   const parentOf = new Map(tree.nodes.map((n) => [n.id, n.parent]))
   let cur: string | null = nodeId
   const guard = new Set<string>()
   while (cur && !guard.has(cur)) {
     guard.add(cur)
-    const pid = state.deckPreset[cur]
-    if (pid && state.presets[pid]) return state.presets[pid]
+    const p = boundOption(state, cur, shared)
+    if (p) return p
     cur = parentOf.get(cur) ?? null
   }
   return state.presets['opt-default'] ?? defaultDeckOption()
 }
 
+/** 方案来源，给面板显示「跟随分区默认 / 我的自定义」 */
+export function optionSource(
+  state: DeckStateFile, tree: TreeLike, nodeId: string, shared?: DeckDefaults,
+): { source: 'user' | 'shared' | 'default'; nodeId: string | null; option: DeckOption } {
+  const parentOf = new Map(tree.nodes.map((n) => [n.id, n.parent]))
+  let cur: string | null = nodeId
+  const guard = new Set<string>()
+  while (cur && !guard.has(cur)) {
+    guard.add(cur)
+    if (state.deckPreset[cur] && (state.presets[state.deckPreset[cur]] || shared?.presets[state.deckPreset[cur]])) {
+      return { source: 'user', nodeId: cur, option: effectiveOption(state, tree, cur, shared) }
+    }
+    if (shared?.defaults[cur] && (shared.presets[shared.defaults[cur]] || state.presets[shared.defaults[cur]])) {
+      return { source: 'shared', nodeId: cur, option: effectiveOption(state, tree, cur, shared) }
+    }
+    cur = parentOf.get(cur) ?? null
+  }
+  return { source: 'default', nodeId: null, option: effectiveOption(state, tree, nodeId, shared) }
+}
+
 /** 分区生效的每日上限：预设 → 当前分区覆盖 → 仅限今日覆盖 */
 export function effectiveLimits(
-  state: DeckStateFile, tree: TreeLike, nodeId: string, today = todayStr(),
+  state: DeckStateFile, tree: TreeLike, nodeId: string, today = todayStr(), shared?: DeckDefaults,
 ): { dailyNew: number; dailyReview: number } {
-  const opt = effectiveOption(state, tree, nodeId)
+  const opt = effectiveOption(state, tree, nodeId, shared)
   const dl = state.deckLimits[nodeId]
   const tl = state.todayLimits[nodeId]
   const useToday = tl && tl.date === today
@@ -218,31 +322,40 @@ export function isDeckPaused(state: DeckStateFile, nodeId: string): boolean {
 }
 
 /**
- * 每日上限的归属分区（Anki 子牌组共用逻辑）：
- * 从自身向上找最近一个「显式绑定且开启共用」的分区；
- * 若自身显式绑定了非共用方案，则自己是独立池（不向上共用）。
- * 没有任何共用设置时返回自身。
+ * 每日上限的归属分区（子牌组共用逻辑）：
+ * 沿祖先链找**最靠上的**开启「共用」的绑定，用它当池根。
+ *
+ * 之前是「谁先显式绑定且 shareChildren=true 谁就自成一池」——于是孩子在自己年级上
+ * 也绑了单词方案时，那个年级会独占 30 个名额，不再和英语/单词共用，数量就跟家长账户对不上了。
+ * 现在：链上所有共用节点归并到最上面的那个根，只有显式绑了「不共用」方案的分区才独立。
  */
-export function shareRoot(state: DeckStateFile, tree: TreeLike, nodeId: string): string {
+export function shareRoot(
+  state: DeckStateFile, tree: TreeLike, nodeId: string, shared?: DeckDefaults,
+): string {
   const parentOf = new Map(tree.nodes.map((n) => [n.id, n.parent]))
   let cur: string | null = nodeId
+  let pool = nodeId
   const guard = new Set<string>()
   while (cur && !guard.has(cur)) {
     guard.add(cur)
-    const pid = state.deckPreset[cur]
-    if (pid && state.presets[pid]) {
-      if (state.presets[pid].shareChildren) return cur
-      // 自身显式独立方案：不再向上找
-      if (cur === nodeId) return nodeId
-      break
+    const opt = boundOption(state, cur, shared)
+    if (opt) {
+      if (opt.shareChildren) pool = cur
+      else if (cur !== nodeId) break      // 上级显式独立：池根就是上面找到的那个
+      else return nodeId                  // 自身显式独立方案
     }
     cur = parentOf.get(cur) ?? null
   }
-  return nodeId
+  return pool
 }
 
 export async function setDeckPreset(storage: VaultStorage, root: string, userId: string, nodeId: string, presetId: string): Promise<void> {
   await mutate(storage, root, userId, (d) => { d.deckPreset[nodeId] = presetId })
+}
+
+/** 清除用户在该分区上的自定义绑定，回到「跟随分区默认」 */
+export async function clearDeckPreset(storage: VaultStorage, root: string, userId: string, nodeId: string): Promise<void> {
+  await mutate(storage, root, userId, (d) => { delete d.deckPreset[nodeId] })
 }
 
 export async function savePreset(storage: VaultStorage, root: string, userId: string, opt: DeckOption): Promise<void> {

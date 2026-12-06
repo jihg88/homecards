@@ -436,6 +436,8 @@ img { max-width: 100%; }
 .opt-subbar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .opt-preset-row { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .opt-preset-row select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; min-width: 160px; }
+.opt-source-row { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; background: var(--bg-alt, rgba(120,120,120,.05)); }
+.opt-source-row .hint { margin: 0; }
 .opt-body { overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
 .opt-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: #fff; }
 .opt-card h3 { margin: 0 0 10px; font-size: 15px; color: #0f172a; }

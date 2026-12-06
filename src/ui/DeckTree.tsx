@@ -39,6 +39,8 @@ interface Props {
   subscribedIds?: string[]                     // 兼容保留
   subStates?: Record<string, { effective: boolean; excepted: boolean }>
   onToggleSubscribe?: (nodeId: string, on: boolean) => void
+  /** 打开学习方案面板（预览模式也能配分区默认方案） */
+  onOpenOptions?: (node: TreeNode) => void
 }
 
 interface Row { node: TreeNode; depth: number }
@@ -55,7 +57,7 @@ function buildRows(tree: Tree, parentId: string | null, depth: number, expanded:
 export default function DeckTree({
   tree, cards, selectedId, filterActive, mobileOpen, onCloseMobile,
   onSelect, onForceSelect, onAddChild, onRename, onReparent, onDelete,
-  subscribedIds = [], subStates, onToggleSubscribe,
+  subscribedIds = [], subStates, onToggleSubscribe, onOpenOptions,
 }: Props) {
   const subOf = (id: string) => subStates?.[id] ?? { effective: subscribedIds.includes(id), excepted: false }
   const dialog = useDialog()
@@ -204,6 +206,11 @@ export default function DeckTree({
             <div className="modal-head">分区「{menuNode.name}」操作</div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenuNode(null); rename(menuNode) }}>✎ 重命名</button>
+              {onOpenOptions && (
+                <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { const n = menuNode; setMenuNode(null); onOpenOptions(n) }}>
+                  ⚙ 学习方案 / 分区默认
+                </button>
+              )}
               <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenuNode(null); onAddChild(menuNode.id) }}>＋ 新建子分区</button>
               <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => { openReparent(menuNode); setMenuNode(null) }}>⇄ 移动到其他分区</button>
               {onToggleSubscribe && (

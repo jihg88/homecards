@@ -59,7 +59,9 @@ function normalize(text: string): Norm {
   let n: Norm = { s: text, idx: text.split('').map((_c, i) => i) }
   n = applyRe(n, /\r?\n/g, ' ')
   n = applyRe(n, /\u3000/g, ' ')
-  n = applyRe(n, /[/∕／][^/∕／\n]{0,45}[/∕／]/g, ' ')   // /nem/ 这类音标
+  // /nem/ 这类音标。必须非贪婪：一行里常有 run/rAn/(过去式ran/ren/) 这种相邻音标，
+  // 贪婪匹配会从第一个 / 一路吃到最后一个 /，把中间的 (过去式ran 一起删掉，整条词就没了。
+  n = applyRe(n, /[/∕／][^/∕／\n]{0,32}?[/∕／]/g, ' ')
   n = applyRe(n, /[/∕／]\s*/g, ' ')                     // 孤立斜杠
   n = applyRe(n, /p\s*\.\s*\d+/gi, ' ')                 // 页码 p.4
   n = applyRe(n, /\d+\s*$/g, ' ')                       // 行尾孤立页码
@@ -68,7 +70,9 @@ function normalize(text: string): Norm {
   return n
 }
 
-const WORD_RE = /([*]?\s*[A-Za-z][A-Za-z'’.\-]*(?:\s+(?:[A-Za-z][A-Za-z'’.\-]*|\.{2,}|…))*)\s*((?:[（(][^（）()]{0,24}[）)])?[\u4e00-\u9fa5][^A-Za-z]*)/g
+// 括号与中文之间允许留空格：OCR 文本里「(过去式ran ) 跑」这种被页码/音标隔开的情况很常见，
+// 不留 \s* 的话整条词都会匹配失败（run / read / sing / win 就是这么丢的）。
+const WORD_RE = /([*]?\s*[A-Za-z][A-Za-z'’.\-]*(?:\s+(?:[A-Za-z][A-Za-z'’.\-]*|\.{2,}|…))*)\s*((?:[（(][^（）()]{0,24}[）)])?\s*[\u4e00-\u9fa5][^A-Za-z]*)/g
 
 /** 去掉片段两端的空白与星号，返回相对偏移 */
 function trimRange(base: number, str: string): [number, number] {
@@ -82,7 +86,12 @@ function trimRange(base: number, str: string): [number, number] {
 function cleanMeaning(raw: string): string {
   return raw.trim()
     .replace(/\s*p?\.?\s*\d+\s*$/i, '')
-    .replace(/[\s，,;；:：*·•]+$/g, '')
+    // 换行压成空格后，分号/括号两侧常残留空格：「不快乐的; 难过的」→「不快乐的;难过的」
+    .replace(/\s*([;；,，、。！？!?）)])\s*/g, '$1')
+    .replace(/\s*([（(])\s*/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    // 尾部标点（OCR 文本常以句号收尾）
+    .replace(/[\s，,;；:：*·•。.、!！?？]+$/g, '')
 }
 
 function cleanWord(raw: string): string {
@@ -115,6 +124,9 @@ export function parseWordSpans(text: string, allowNoChinese: boolean): WordSpan[
     const mLocal = m[0].indexOf(g2, wLocal + g1.length)
     const [wa, wb] = trimRange(m.index + (wLocal < 0 ? 0 : wLocal), g1)
     const [ma, mb] = trimRange(m.index + (mLocal < 0 ? wLocal + g1.length : mLocal), g2)
+    // 词不可能是某个更长 token 的中间片段：OCR 的 "s0on/su:n/很快" 压成 "s0on 很快" 后，
+    // 正则会把 "on" 当成单词（前面紧邻数字 0）。这类一律丢掉，别往库里塞垃圾词。
+    if (wa > 0 && /[A-Za-z0-9_]/.test(s[wa - 1])) continue
     const at = (k: number) => n.idx[Math.min(Math.max(k, 0), n.idx.length - 1)] ?? 0
     spans.push({ word, meaning, ws: at(wa), we: at(Math.max(wa, wb - 1)) + 1, ms: at(ma), me: at(Math.max(ma, mb - 1)) + 1 })
   }
@@ -145,7 +157,7 @@ export function parseWordList(text: string, allowNoChinese: boolean): WordRow[] 
   return parseWordSpans(text, allowNoChinese).map(({ word, meaning }) => ({ word, meaning }))
 }
 
-/** 统计"完全没被识别到"的行（给用户定位漏在哪里） */
+/** 统计"完全没被识别到"的行（给用户定位漏在哪里）；纯页码/单元标题行不算漏 */
 export function unmatchedLineCount(text: string, spans: WordSpan[]): number {
   if (!text.trim()) return 0
   const ranges = spans.map((s) => [Math.min(s.ws, s.ms), Math.max(s.we, s.me)] as const)
@@ -156,6 +168,7 @@ export function unmatchedLineCount(text: string, spans: WordSpan[]): number {
     const end = offset + line.length
     offset = end + 1
     if (!line.trim()) continue
+    if (/^[\s.]*(?:p\s*\.?\s*\d+|unit\s*\d+|[\d\s.。、]+)$/i.test(line)) continue
     const touched = ranges.some(([a, b]) => a < end && b > start)
     if (!touched) miss++
   }

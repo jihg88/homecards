@@ -2,9 +2,11 @@
 import type { Card, DeckOption, Tree } from './model'
 import { todayStr } from './model'
 import { shuffle } from './shuffle'
-import { dailyCountOf, effectiveLimits, effectiveOption, isDeckPaused, shareRoot, type DeckStateFile } from '../storage/decks'
+import { dailyCountOf, effectiveLimits, effectiveOption, isDeckPaused, shareRoot, type DeckDefaults, type DeckStateFile } from '../storage/decks'
 
 export interface DeckStats { newCount: number; learningCount: number; reviewCount: number; total: number; paused: boolean }
+
+interface QueueOpts { today?: string; shared?: DeckDefaults }
 
 const isNew = (c: Card) => c.sched.reps === 0
 const isLearning = (c: Card) => c.sched.reps > 0 && c.sched.interval === 0
@@ -12,8 +14,10 @@ const isReviewDue = (c: Card, today: string) => c.sched.reps > 0 && c.sched.inte
 
 /** 分区（含子孙）统计：同属一个"共用池"的子分区合并计算剩余额度 */
 export function deckStats(
-  cards: Card[], tree: Tree, state: DeckStateFile, nodeId: string, today = todayStr(),
+  cards: Card[], tree: Tree, state: DeckStateFile, nodeId: string, opts: QueueOpts = {},
 ): DeckStats {
+  const today = opts.today ?? todayStr()
+  const shared = opts.shared
   const decks = descendantsInOrder(tree, nodeId)
   const byDeck = groupByDeck(cards, decks)
   let learningCount = 0, total = 0, paused = false
@@ -23,7 +27,7 @@ export function deckStats(
     total += deckCards.length
     if (deckCards.length === 0) continue
     if (isDeckPaused(state, deckId)) { paused = true; continue }
-    const root = shareRoot(state, tree, deckId)
+    const root = shareRoot(state, tree, deckId, shared)
     const g = groups.get(root) ?? { newAvail: 0, reviewAvail: 0 }
     g.newAvail += deckCards.filter(isNew).length
     g.reviewAvail += deckCards.filter((c) => isReviewDue(c, today)).length
@@ -32,7 +36,7 @@ export function deckStats(
   }
   let newCount = 0, reviewCount = 0
   for (const [root, g] of groups) {
-    const lim = effectiveLimits(state, tree, root, today)
+    const lim = effectiveLimits(state, tree, root, today, shared)
     const cnt = dailyCountOf(state, root)
     newCount += Math.min(g.newAvail, Math.max(0, lim.dailyNew - cnt.new))
     reviewCount += Math.min(g.reviewAvail, Math.max(0, lim.dailyReview - cnt.review))
@@ -55,8 +59,10 @@ interface Opt { new: number; review: number }
 
 /** 学习队列：分区按名称排序，池内共用额度；分区内按手动顺序/随机 */
 export function buildQueue(
-  cards: Card[], tree: Tree, state: DeckStateFile, nodeId: string | null, today = todayStr(),
+  cards: Card[], tree: Tree, state: DeckStateFile, nodeId: string | null, opts: QueueOpts = {},
 ): { queue: Card[]; optionFor: (c: Card) => DeckOption } {
+  const today = opts.today ?? todayStr()
+  const shared = opts.shared
   const decks = nodeId ? descendantsInOrder(tree, nodeId) : allDecksInOrder(tree)
   const byDeck = groupByDeck(cards, decks)
   const taken = new Map<string, Opt>()
@@ -68,13 +74,13 @@ export function buildQueue(
     const deckCards = byDeck.get(deckId) ?? []
     if (deckCards.length === 0) continue
     if (isDeckPaused(state, deckId)) continue
-    const root = shareRoot(state, tree, deckId)
-    const lim = effectiveLimits(state, tree, root, today)
+    const root = shareRoot(state, tree, deckId, shared)
+    const lim = effectiveLimits(state, tree, root, today, shared)
     const cnt = dailyCountOf(state, root)
     const t = taken.get(root) ?? { new: 0, review: 0 }
     const remNew = Math.max(0, lim.dailyNew - cnt.new - t.new)
     const remReview = Math.max(0, lim.dailyReview - cnt.review - t.review)
-    const opt = effectiveOption(state, tree, deckId)
+    const opt = effectiveOption(state, tree, deckId, shared)
 
     const lrn = deckCards.filter(isLearning).sort(byManual)
     const rev = deckCards.filter((c) => isReviewDue(c, today))
@@ -94,7 +100,7 @@ export function buildQueue(
   }
 
   const mix = nodeId
-    ? effectiveOption(state, tree, nodeId).newReviewMix
+    ? effectiveOption(state, tree, nodeId, shared).newReviewMix
     : (state.presets['opt-default']?.newReviewMix ?? 'mixed')
   let body: Card[]
   if (mix === 'newFirst') body = [...fresh, ...review]
@@ -103,7 +109,7 @@ export function buildQueue(
 
   return {
     queue: [...learning, ...body],
-    optionFor: (c: Card) => (c.partition ? effectiveOption(state, tree, c.partition) : (state.presets['opt-default'] ?? effectiveOption(state, tree, ''))) as DeckOption,
+    optionFor: (c: Card) => (c.partition ? effectiveOption(state, tree, c.partition, shared) : (state.presets['opt-default'] ?? effectiveOption(state, tree, '', shared))) as DeckOption,
   }
 }
 

@@ -1,8 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { DeckOption, Tree, TreeNode } from '../core/model'
 import { uid } from '../core/model'
 import {
-  dailyCountOf, effectiveLimits, effectiveOption, isDeckPaused, type DeckStateFile,
+  dailyCountOf, effectiveLimits, effectiveOption, isDeckPaused, optionSource,
+  type DeckDefaults, type DeckStateFile,
 } from '../storage/decks'
 import { useDialog } from './Dialogs'
 
@@ -10,9 +11,14 @@ interface Props {
   node: TreeNode
   tree: Tree
   deckState: DeckStateFile
+  /** 知识库级分区默认方案（所有用户共用） */
+  shared?: DeckDefaults
   onClose: () => void
   onSetPreset: (nodeId: string, presetId: string) => void
+  onClearPreset: (nodeId: string) => void
   onSavePreset: (opt: DeckOption) => void
+  onSaveSharedPreset?: (opt: DeckOption) => void
+  onSetSharedDefault?: (nodeId: string, presetId: string | null) => void
   onSetDeckLimits: (nodeId: string, limits: { dailyNew?: number; dailyReview?: number }) => void
   onSetTodayLimits: (nodeId: string, limits: { dailyNew?: number; dailyReview?: number }) => void
   onTogglePause: (nodeId: string) => void
@@ -26,13 +32,15 @@ interface Props {
 type Tab = 'preset' | 'deck' | 'today'
 
 export default function DeckOptionsPanel({
-  node, tree, deckState, onClose, onSetPreset, onSavePreset, onSetDeckLimits,
-  onSetTodayLimits, onTogglePause, onToggleSubscribe, onFillAudio, onClearToday, onResetProgress, subEffective,
+  node, tree, deckState, shared, onClose, onSetPreset, onClearPreset, onSavePreset,
+  onSaveSharedPreset, onSetSharedDefault,
+  onSetDeckLimits, onSetTodayLimits, onTogglePause, onToggleSubscribe, onFillAudio, onClearToday, onResetProgress, subEffective,
 }: Props) {
   const dialog = useDialog()
-  const opt = useMemo(() => effectiveOption(deckState, tree, node.id), [deckState, tree, node.id])
+  const opt = useMemo(() => effectiveOption(deckState, tree, node.id, shared), [deckState, tree, node.id, shared])
+  const src = useMemo(() => optionSource(deckState, tree, node.id, shared), [deckState, tree, node.id, shared])
   const [draft, setDraft] = useState<DeckOption>({ ...opt, learningSteps: [...opt.learningSteps] })
-  const [presetId, setPresetId] = useState<string>(deckState.deckPreset[node.id] ?? opt.id)
+  const [presetId, setPresetId] = useState<string>(deckState.deckPreset[node.id] ?? shared?.defaults[node.id] ?? opt.id)
   const [tab, setTab] = useState<Tab>('preset')
   const lim = effectiveLimits(deckState, tree, node.id)
   const dl = deckState.deckLimits[node.id] ?? {}
@@ -43,7 +51,11 @@ export default function DeckOptionsPanel({
   const [todayRev, setTodayRev] = useState<string>(tl.dailyReview != null ? String(tl.dailyReview) : '')
   const counters = dailyCountOf(deckState, node.id)
 
-  const presets = Object.values(deckState.presets)
+  const myPresets = Object.values(deckState.presets)
+  // 知识库默认方案里，和「我的」同 id 的不重复列（我的优先）
+  const sharedPresets = Object.values(shared?.presets ?? {}).filter((p) => !deckState.presets[p.id])
+  const presetOf = (pid: string) => deckState.presets[pid] ?? shared?.presets[pid]
+  const nodeName = (id: string | null) => (id ? tree.nodes.find((n) => n.id === id)?.name ?? '' : '')
 
   const set = <K extends keyof DeckOption>(k: K, v: DeckOption[K]) => setDraft((d) => ({ ...d, [k]: v }))
   const num = (v: string, fallback: number) => {
@@ -53,7 +65,7 @@ export default function DeckOptionsPanel({
 
   const choosePreset = (pid: string) => {
     setPresetId(pid)
-    const p = deckState.presets[pid]
+    const p = presetOf(pid)
     if (p) setDraft({ ...p, learningSteps: [...p.learningSteps] })
     onSetPreset(node.id, pid)
   }
@@ -68,6 +80,64 @@ export default function DeckOptionsPanel({
     await Promise.resolve(onSetPreset(node.id, id))
     setPresetId(id)
   }
+
+  /** 保存当前方案：如果选中的是知识库默认方案，另存成「我的副本」，别顺带改掉所有人的默认 */
+  const saveCurrent = async () => {
+    if (!deckState.presets[presetId] && shared?.presets[presetId]) {
+      const id = uid('opt')
+      const np = { ...draft, id, name: `${draft.name}（我的）` }
+      await Promise.resolve(onSavePreset(np))
+      await Promise.resolve(onSetPreset(node.id, id))
+      setPresetId(id)
+      setDraft({ ...np, learningSteps: [...np.learningSteps] })
+      return
+    }
+    await Promise.resolve(onSavePreset({ ...draft, id: presetId }))
+  }
+
+  /** 把当前方案写成这个分区的默认，供以后所有用户订阅时自动采用 */
+  const makeSharedDefault = async () => {
+    if (!onSaveSharedPreset || !onSetSharedDefault) return
+    const ok = await dialog.confirm(
+      `把「${draft.name}」设为分区「${node.name}」的默认学习方案？\n\n以后新用户（以及没单独设置过的用户）订阅这个分区时会自动采用；已经自己调过的用户不受影响。`,
+      '设为分区默认',
+    )
+    if (!ok) return
+    await Promise.resolve(onSaveSharedPreset({ ...draft, id: presetId }))
+    await Promise.resolve(onSetSharedDefault(node.id, presetId))
+  }
+
+  /** 清除本分区在知识库里的默认绑定 */
+  const clearSharedDefault = async () => {
+    if (!onSetSharedDefault || !shared?.defaults[node.id]) return
+    const ok = await dialog.confirm(
+      `取消分区「${node.name}」的默认方案？\n\n没有单独设置过方案的账户会回到继承上级 / 内置默认。`,
+      '取消分区默认',
+    )
+    if (!ok) return
+    await Promise.resolve(onSetSharedDefault(node.id, null))
+  }
+
+  /** 放弃我的自定义，回到跟随分区默认（reload 后由下面的 effect 同步面板内容） */
+  const followSharedDefault = async () => {
+    await Promise.resolve(onClearPreset(node.id))
+  }
+
+  // 生效方案变了（切方案 / 跟随默认 / 别处改了分区默认）：同步下拉与草稿
+  const effectiveId = opt.id
+  const userBind = deckState.deckPreset[node.id]
+  const sharedBind = shared?.defaults[node.id]
+  useEffect(() => {
+    setPresetId(userBind ?? sharedBind ?? effectiveId)
+    setDraft({ ...opt, learningSteps: [...opt.learningSteps] })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveId, userBind, sharedBind])
+
+  const sourceText = src.source === 'user'
+    ? (src.nodeId === node.id ? '我的自定义（本分区）' : `继承上级「${nodeName(src.nodeId)}」的方案`)
+    : src.source === 'shared'
+      ? (src.nodeId === node.id ? '分区默认（知识库，所有用户共用）' : `继承上级「${nodeName(src.nodeId)}」的分区默认`)
+      : '内置默认'
 
   const stepsText = draft.learningSteps.join('m ') + 'm'
 
@@ -94,11 +164,33 @@ export default function DeckOptionsPanel({
         <div className="opt-preset-row">
           <label className="field-label" style={{ margin: 0 }}>方案</label>
           <select value={presetId} onChange={(e) => choosePreset(e.target.value)}>
-            {presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {!presetOf(presetId) && <option value={presetId}>{draft.name}</option>}
+            <optgroup label="我的方案">
+              {myPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </optgroup>
+            {sharedPresets.length > 0 && (
+              <optgroup label="分区默认方案（知识库）">
+                {sharedPresets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </optgroup>
+            )}
           </select>
           <button className="btn sm" onClick={saveAsNew}>另存为新方案</button>
           <div className="spacer" />
-          <button className="btn primary sm" onClick={() => onSavePreset({ ...draft, id: presetId })}>保存方案</button>
+          <button className="btn primary sm" onClick={saveCurrent}>保存方案</button>
+        </div>
+
+        <div className="opt-source-row">
+          <span className="hint">当前来源：<b>{sourceText}</b></span>
+          <div className="spacer" />
+          {onSaveSharedPreset && onSetSharedDefault && (
+            <button className="btn sm" onClick={makeSharedDefault}>📌 设为分区默认</button>
+          )}
+          {deckState.deckPreset[node.id] && (
+            <button className="btn sm" onClick={followSharedDefault}>跟随分区默认</button>
+          )}
+          {onSetSharedDefault && shared?.defaults[node.id] && (
+            <button className="btn sm" onClick={clearSharedDefault}>取消此分区的默认</button>
+          )}
         </div>
 
         <div className="modal-body opt-body">
@@ -144,6 +236,8 @@ export default function DeckOptionsPanel({
                 <p className="hint" style={{ margin: '2px 0 0' }}>
                   开启后，本分区与所有子分区共用这里的每日上限（如「单词」下的各年级互相竞争 30 个新卡名额）；
                   关闭则各子分区独立计算。该选项随方案保存，同方案的分区共享此设置。
+                  <br />
+                  子分区自己也绑了「共用」方案时，仍归到最上面那个共用池，不会各算一份。
                 </p>
                 <p className="hint">今日已学：新卡 {counters.new} · 复习 {counters.review}；本日剩余：新卡 {Math.max(0, lim.dailyNew - counters.new)} · 复习 {Math.max(0, lim.dailyReview - counters.review)}</p>
               </>
@@ -247,10 +341,10 @@ export default function DeckOptionsPanel({
         </div>
 
         <div className="modal-foot">
-          <span className="hint">本方案作用于该分区<b>直属卡片</b>；子分区各自独立，未绑定则继承上级。</span>
+          <span className="hint">本方案作用于该分区<b>直属卡片</b>；子分区未绑定则继承上级（先看我的绑定，再看分区默认）。</span>
           <div className="spacer" />
           <button className="btn" onClick={onClose}>关闭</button>
-          <button className="btn primary" onClick={() => onSavePreset({ ...draft, id: presetId })}>保存</button>
+          <button className="btn primary" onClick={saveCurrent}>保存</button>
         </div>
       </div>
     </div>
