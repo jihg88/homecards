@@ -1,17 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AutoSwapSetting, Card, DeckOption, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
 import { resolveAudio, resolveHtml } from '../storage/vault'
 import { renderFace, shouldAutoSwap } from '../core/cardRender'
+import { makeQuestion, pickKind, useQuiz, type QuizOutcome } from '../core/quiz'
+import type { QuizSetting } from '../core/model'
 import { useWordAudio } from './useWordAudio'
+import QuizPanel from './QuizPanel'
 import Lightbox from './Lightbox'
 
 interface Props {
   queue: Card[]
   assetUrls: Record<string, string>
   /** 返回评分后的新卡片（用于判断是否仍处于学习阶段、需要在本次会话里再次出现） */
-  onRate: (card: Card, rating: Rating) => Promise<Card | void> | Card | void
+  onRate: (card: Card, rating: Rating, viaQuiz?: boolean) => Promise<Card | void> | Card | void
   /** 只给当前这张卡加载图片/音频（7000 张卡不能全量读） */
   onNeedAssets?: (cards: Card[]) => void
   onExit: () => void
@@ -20,11 +23,14 @@ interface Props {
   memoryMode?: boolean
   optionForCard?: (card: Card) => DeckOption | undefined
   autoSwap?: AutoSwapSetting
+  /** 快测配置 + 干扰项候选池（同分区单词卡） */
+  quiz?: QuizSetting
+  quizPool?: Card[]
 }
 
 const RATINGS: Rating[] = ['pass', 'uncertain', 'sure', 'mastered']
 
-export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAssets, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard, autoSwap }: Props) {
+export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAssets, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard, autoSwap, quiz, quizPool }: Props) {
   /**
    * 会话队列是动态的：答完仍在学习阶段（interval === 0）的卡会被追加到队尾，
    * 在本轮里反复出现，直到「毕业」（间隔 ≥1 天，或按「简单」一步毕业）为止。
@@ -40,6 +46,12 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
   const [saving, setSaving] = useState(false)
   const card = queue[index]
   const remaining = Math.max(0, queue.length - index)
+
+  // 这张卡此刻是否走快测：新学/学习中（含复习答错降级）是快测，毕业后的到期复习是闪卡
+  const inReview = Boolean(card && card.sched.reps > 0 && card.sched.interval > 0)
+  const isQuiz = Boolean(card && useQuiz(card, quiz, inReview))
+  const question = isQuiz && card ? makeQuestion(card, quizPool ?? [], pickKind(card, quiz)) : null
+  const quizSeconds = inReview ? (quiz?.reviewSeconds ?? 5) : (quiz?.newSeconds ?? 10)
 
   // 只预读当前这一张（下一张点评分时再读），避免复习一开始就把整个队列的音频/图片都读进内存
   useEffect(() => { if (card) onNeedAssets?.([card]) }, [card, onNeedAssets])
@@ -93,7 +105,9 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
     if (saving) return
     setSaving(true)
     try {
-      const next = await onRate(card, rating)
+      // 快测：答对=良好（推进一步学习步骤），答错=遗忘（回到第一步并累加 lapses）。
+      // 毕业次数由方案的 learningSteps 长度决定；默认单词三步后毕业。
+      const next = await onRate(card, rating, Boolean(question))
       if (next) {
         if (next.sched.interval === 0) {
           setQueue((q) => [...q, next])
@@ -110,10 +124,15 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
     }
   }
 
+  const onQuizAnswer = useCallback((outcome: QuizOutcome) => {
+    void rate(outcome === 'correct' ? 'sure' : 'pass')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card, saving, rate])
+
   return (
     <div className="review">
       <div className="review-head">
-        <span className="crumb">{memoryMode ? '记忆模式' : '常规复习'}</span>
+        <span className="crumb">{question ? '⚡ 快测' : memoryMode ? '记忆模式' : '常规复习'}</span>
         <span className="substat">
           剩 {remaining} 张 · 已答 {answered} 次{looped > 0 ? ` · 再现 ${looped}` : ''}
         </span>
@@ -126,8 +145,21 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
         <button className="btn" onClick={onExit}>结束</button>
       </div>
       <div className="progress"><div style={{ width: `${(index / queue.length) * 100}%` }} /></div>
+      {question && (
+        <div className="review-quiz-wrap">
+          <QuizPanel
+            key={`${card.id}:${index}`}
+            question={question}
+            seconds={quizSeconds}
+            onAnswer={onQuizAnswer}
+            onReplay={playAudio}
+            hasAudio={Boolean(resolveAudio(card.transform?.audio, assetUrls))}
+          />
+        </div>
+      )}
       <div
         className="review-card"
+        style={question ? { display: 'none' } : undefined}
         onClick={(e) => {
           const target = e.target as HTMLElement
           if (target.tagName === 'IMG' && target.getAttribute('src')?.startsWith('data:') && !target.classList.contains('doodle-mask')) {
@@ -153,7 +185,7 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
           <div className="remark" style={{ marginTop: 16, textAlign: 'left' }} dangerouslySetInnerHTML={{ __html: resolveHtml(card.remark, assetUrls) }} />
         )}
       </div>
-      {!showBack ? (
+      {question ? null : !showBack ? (
         <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
           <button className="btn primary" style={{ padding: '10px 32px' }} onClick={() => setShowBack(true)}>显示背面</button>
         </div>

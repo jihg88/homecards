@@ -158,6 +158,24 @@ export interface Settings {
   uiFontSize: number           // 应用字体大小；0 = 跟随默认（桌面14/手机16）
   defaultView: 'browse' | 'memory'  // 默认主页：预览 / 记忆
   autoSwap: AutoSwapSetting    // 复习时自动交换正反
+  quiz?: QuizSetting           // 单词类快测模式（限时选择题/拼写）
+}
+
+/** 单词短语类卡片的快测设置：接管新学阶段，毕业后回闪卡；复习答错自动降级回快测 */
+export interface QuizSetting {
+  /** mixed=新学快测/复习闪卡；flashcard=全闪卡（关闭快测）；quiz=单词卡全部快测 */
+  mode: 'mixed' | 'flashcard' | 'quiz'
+  newSeconds: number      // 新学限时秒数，0 = 不限时
+  reviewSeconds: number   // 复习限时秒数，0 = 不限时
+  passTarget: number      // 新学累计答对几次毕业（默认 3）
+  enToCn: boolean         // 看英文选中文
+  cnToEn: boolean         // 看中文选英文（与上一项可同时开，交替出现）
+  spelling: boolean       // 拼写输入（看英文/音标写单词）
+}
+
+export const DEFAULT_QUIZ: QuizSetting = {
+  mode: 'mixed', newSeconds: 10, reviewSeconds: 5, passTarget: 3,
+  enToCn: true, cnToEn: true, spelling: false,
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -169,6 +187,7 @@ export const DEFAULT_SETTINGS: Settings = {
   uiFontSize: 0,
   defaultView: 'browse',
   autoSwap: DEFAULT_AUTO_SWAP,
+  quiz: DEFAULT_QUIZ,
 }
 
 export interface ReviewLog {

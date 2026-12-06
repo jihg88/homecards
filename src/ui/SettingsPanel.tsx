@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Card, ReviewLog, Settings } from '../core/model'
-import { RATING_LABELS, todayStr } from '../core/model'
+import { DEFAULT_QUIZ, RATING_LABELS, todayStr } from '../core/model'
 
 interface Props {
   settings: Settings
@@ -197,6 +197,50 @@ export default function SettingsPanel({
                           style={{ padding: 6, width: 80 }}
                         />
                       </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="settings-row">
+                <div style={{ width: '100%' }}>
+                  <label className="field-label">单词快测（限时选择题）</label>
+                  <div className="desc" style={{ marginBottom: 8 }}>
+                    新学的单词/短语改用限时选择题，答对累计若干次毕业；毕业后自动回到闪卡复习，复习答错会降级回快测。其他牌型不受影响。
+                  </div>
+                  <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div>
+                      <div className="desc" style={{ marginBottom: 4 }}>模式</div>
+                      <select
+                        value={draft.quiz?.mode ?? DEFAULT_QUIZ.mode}
+                        onChange={(e) => setDraft({ ...draft, quiz: { ...(draft.quiz ?? DEFAULT_QUIZ), mode: e.target.value as 'mixed' | 'flashcard' | 'quiz' } })}
+                        style={{ padding: 6 }}
+                      >
+                        <option value="mixed">混合（推荐）：新学快测 + 复习闪卡</option>
+                        <option value="flashcard">关闭：全部用原生闪卡</option>
+                        <option value="quiz">全快测：单词卡复习也用选择题</option>
+                      </select>
+                    </div>
+                    <div>
+                      <div className="desc" style={{ marginBottom: 4 }}>新学限时（秒，0=不限）</div>
+                      <input type="number" min="0" max="120" value={draft.quiz?.newSeconds ?? 10}
+                        onChange={(e) => setDraft({ ...draft, quiz: { ...(draft.quiz ?? DEFAULT_QUIZ), newSeconds: Math.max(0, Number(e.target.value) || 0) } })}
+                        style={{ padding: 6, width: 80 }} />
+                    </div>
+                    <div>
+                      <div className="desc" style={{ marginBottom: 4 }}>新学毕业需答对（次）</div>
+                      <input type="number" min="1" max="10" value={draft.quiz?.passTarget ?? 3}
+                        onChange={(e) => setDraft({ ...draft, quiz: { ...(draft.quiz ?? DEFAULT_QUIZ), passTarget: Math.max(1, Math.min(10, Number(e.target.value) || 3)) } })}
+                        style={{ padding: 6, width: 80 }} />
+                    </div>
+                  </div>
+                  {(draft.quiz?.mode ?? DEFAULT_QUIZ.mode) !== 'flashcard' && (
+                    <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginTop: 12 }}>
+                      <label className="checkbox"><input type="checkbox" checked={draft.quiz?.enToCn ?? true}
+                        onChange={(e) => setDraft({ ...draft, quiz: { ...(draft.quiz ?? DEFAULT_QUIZ), enToCn: e.target.checked } })} />看英文选中文</label>
+                      <label className="checkbox"><input type="checkbox" checked={draft.quiz?.cnToEn ?? true}
+                        onChange={(e) => setDraft({ ...draft, quiz: { ...(draft.quiz ?? DEFAULT_QUIZ), cnToEn: e.target.checked } })} />看中文选英文</label>
+                      <label className="checkbox"><input type="checkbox" checked={draft.quiz?.spelling ?? false}
+                        onChange={(e) => setDraft({ ...draft, quiz: { ...(draft.quiz ?? DEFAULT_QUIZ), spelling: e.target.checked } })} />拼写输入（进阶）</label>
                     </div>
                   )}
                 </div>

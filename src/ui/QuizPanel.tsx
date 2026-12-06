@@ -1,0 +1,120 @@
+import { useEffect, useRef, useState } from 'react'
+import type { QuizQuestion, QuizOutcome } from '../core/quiz'
+import { plainText, spellCorrect } from '../core/quiz'
+
+interface Props {
+  question: QuizQuestion
+  seconds: number
+  onAnswer: (outcome: QuizOutcome) => void
+  onReplay: () => void
+  hasAudio: boolean
+}
+
+/** 限时快测：选完立即判定，短暂展示正确答案/例句后交给调用方评分翻页 */
+export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAudio }: Props) {
+  const [left, setLeft] = useState(seconds)
+  const [picked, setPicked] = useState<number | null>(null)
+  const [typed, setTyped] = useState('')
+  const [outcome, setOutcome] = useState<QuizOutcome | null>(null)
+  const done = useRef(false)
+  const fired = useRef(false)
+
+  const finish = (o: QuizOutcome) => {
+    if (done.current) return
+    done.current = true
+    setOutcome(o)
+  }
+
+  /** 自动延时与手动「继续」只准触发一次评分 */
+  const fire = (o: QuizOutcome) => {
+    if (fired.current) return
+    fired.current = true
+    onAnswer(o)
+  }
+
+  // 倒计时：超时按答错处理；0 = 不限时
+  useEffect(() => {
+    if (seconds <= 0 || outcome) return
+    setLeft(seconds)
+    const t = window.setInterval(() => {
+      setLeft((v) => {
+        if (v <= 1) { window.clearInterval(t); finish('wrong'); return 0 }
+        return v - 1
+      })
+    }, 1000)
+    return () => window.clearInterval(t)
+  }, [seconds, outcome])
+
+  // 判定后短暂停留，给一次"看正确答案"的机会
+  useEffect(() => {
+    if (!outcome) return
+    const t = window.setTimeout(() => fire(outcome), 1200)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outcome])
+
+  const choose = (i: number) => {
+    if (outcome) return
+    setPicked(i)
+    finish(i === question.answerIndex ? 'correct' : 'wrong')
+  }
+
+  const submitSpell = () => {
+    if (outcome) return
+    finish(spellCorrect(typed, question.answer) ? 'correct' : 'wrong')
+  }
+
+  const kindLabel = question.kind === 'spell' ? '拼写' : question.kind === 'en2cn' ? '英 → 中' : '中 → 英'
+  const urgent = !outcome && seconds > 0 && left <= 3
+
+  return (
+    <div className={`quiz-panel ${outcome ?? ''}`}>
+      <div className="quiz-top">
+        <span className="quiz-kind">{kindLabel}</span>
+        <div className="spacer" />
+        {hasAudio && <button className="btn sm" onClick={onReplay}>🔊 发音</button>}
+        {seconds > 0 && !outcome && <span className={`quiz-timer ${urgent ? 'urgent' : ''}`}>{left}s</span>}
+        {outcome && <span className={`quiz-mark ${outcome}`}>{outcome === 'correct' ? '✓ 正确' : '✗ 答错'}</span>}
+      </div>
+
+      <div className="quiz-prompt">{question.prompt}</div>
+      {question.ipa && <div className="quiz-ipa">/{plainText(question.ipa).replace(/^\/|\/$/g, '')}/</div>}
+
+      {question.kind === 'spell' ? (
+        <div className="quiz-spell">
+          <input
+            autoFocus
+            value={typed}
+            disabled={Boolean(outcome)}
+            placeholder="输入英文单词"
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') submitSpell() }}
+          />
+          <button className="btn primary" disabled={Boolean(outcome)} onClick={submitSpell}>确定</button>
+        </div>
+      ) : (
+        <div className="quiz-choices">
+          {(question.choices ?? []).map((c, i) => (
+            <button
+              key={`${i}:${c}`}
+              className={`quiz-choice ${picked === i ? 'picked' : ''} ${outcome && i === question.answerIndex ? 'right' : ''}`}
+              disabled={Boolean(outcome)}
+              onClick={() => choose(i)}
+            >
+              <span className="quiz-choice-key">{String.fromCharCode(65 + i)}</span>
+              <span>{c}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {outcome === 'wrong' && (
+        <div className="quiz-explain">
+          <div>正确答案：<b>{question.answer}</b></div>
+          {question.example && <div className="quiz-example">{question.example}</div>}
+        </div>
+      )}
+      {outcome && <button className="btn sm quiz-next" onClick={() => fire(outcome)}>继续 →</button>}
+    </div>
+  )
+}

@@ -718,3 +718,45 @@ img { max-width: 100%; }
   .modal-foot .btn { flex: 1 1 0; min-width: 0; justify-content: center; padding-left: 6px; padding-right: 6px; white-space: nowrap; }
   .modal-foot .btn.primary { flex: 2 1 0; }
 }
+
+/* —— 单词快测：限时四选一 / 拼写 —— */
+.review-quiz-wrap { display: flex; justify-content: center; margin-top: 18px; }
+.quiz-panel {
+  width: min(640px, 100%); background: var(--card, #fff); border: 1px solid var(--border, #e5e5e5);
+  border-radius: 16px; padding: 22px 24px 26px; text-align: center;
+}
+.quiz-panel.correct { border-color: #35b37e; }
+.quiz-panel.wrong { border-color: #e05b5b; }
+.quiz-top { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+.quiz-kind { font-size: 12px; color: var(--muted-foreground, #888); background: var(--muted, #f3f3f3); border-radius: 20px; padding: 4px 12px; }
+.quiz-timer { font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--foreground, #222); }
+.quiz-timer.urgent { color: #d9483b; }
+.quiz-mark { font-size: 14px; font-weight: 500; }
+.quiz-mark.correct { color: #1f9d68; }
+.quiz-mark.wrong { color: #d9483b; }
+.quiz-prompt { font-size: clamp(28px, 5vw, 44px); font-weight: 500; line-height: 1.3; margin: 8px 0 6px; word-break: break-word; }
+.quiz-ipa { font-size: 15px; color: var(--muted-foreground, #888); margin-bottom: 26px; }
+.quiz-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.quiz-choice {
+  display: flex; align-items: center; gap: 12px; text-align: left; padding: 16px 18px;
+  font-size: 17px; border: 1px solid var(--border, #e5e5e5); border-radius: 12px;
+  background: var(--background, #fff); color: var(--foreground, #222); cursor: pointer;
+}
+.quiz-choice:hover:not(:disabled) { border-color: #5b8def; }
+.quiz-choice:disabled { cursor: default; }
+.quiz-choice-key {
+  flex: 0 0 26px; height: 26px; line-height: 26px; text-align: center; border-radius: 50%;
+  background: var(--muted, #f0f0f0); font-size: 13px; font-weight: 500;
+}
+.quiz-choice.picked { border-color: #d9483b; }
+.quiz-choice.right { border-color: #1f9d68; background: rgba(31, 157, 104, .08); }
+.quiz-spell { display: flex; gap: 10px; margin-top: 20px; }
+.quiz-spell input { flex: 1; padding: 14px 16px; font-size: 19px; border: 1px solid var(--border, #ddd); border-radius: 12px; background: var(--background, #fff); color: var(--foreground, #222); }
+.quiz-explain { margin-top: 18px; padding: 14px; border-radius: 10px; background: var(--muted, #f6f6f6); font-size: 15px; line-height: 1.6; }
+.quiz-example { margin-top: 6px; color: var(--muted-foreground, #777); font-size: 13px; }
+.quiz-next { margin-top: 16px; }
+@media (max-width: 520px) {
+  .quiz-panel { padding: 16px 14px 20px; }
+  .quiz-choices { grid-template-columns: 1fr; gap: 8px; }
+  .quiz-choice { padding: 12px 14px; }
+}

@@ -68,6 +68,8 @@ export default function App() {
   const [detailCard, setDetailCard] = useState<Card | null>(null)
   const [reviewQueue, setReviewQueue] = useState<Card[]>([])
   const [quickCards, setQuickCards] = useState<Card[]>([])
+  /** 快测干扰项候选：优先本次分区的单词卡，不足时全库补齐 */
+  const [quizPool, setQuizPool] = useState<Card[]>([])
   const [quickRestore, setQuickRestore] = useState(false)
   const [reviewKey, setReviewKey] = useState(0)
   const [toast, setToast] = useState('')
@@ -842,17 +844,27 @@ export default function App() {
     if (!data) return
     setStudyNode(nodeId)
     const { queue } = buildQueue(data.cards, data.tree, deckState, nodeId, { shared: deckDefaults })
+    const branch = new Set(cardsInBranch(data.cards, data.tree, nodeId).map((c) => c.id))
+    const wordCards = data.cards.filter((c) => c.inReview && (c.type === 'word' || c.type === 'phrase'))
+    const local = wordCards.filter((c) => !nodeId || branch.has(c.id))
+    setQuizPool(local.length >= 4 ? local : wordCards)
     setReviewQueue(queue.length ? queue : cardsInBranch(data.cards, data.tree, nodeId).filter((c) => c.inReview))
     setReviewKey((k) => k + 1)
     navigate('review')
   }
 
-  const rateCard = async (card: Card, rating: Rating) => {
+  const rateCard = async (card: Card, rating: Rating, viaQuiz = false) => {
     if (!vaultPath || !data) return
     try {
       const wasNew = card.sched.reps === 0
       const wasReview = card.sched.reps > 0 && card.sched.interval > 0
-      const { card: next, log } = applyRating(card, rating, optionForCard(card))
+      const opt = optionForCard(card)
+      // 快测：毕业次数用设置里的「答对 N 次」，不改动方案本身（闪卡路径仍用原 steps）
+      const q = data.settings.quiz
+      const quizOpt = viaQuiz && q && card.sched.interval === 0 && opt
+        ? { ...opt, learningSteps: Array(Math.max(1, q.passTarget)).fill(1) as number[] }
+        : opt
+      const { card: next, log } = applyRating(card, rating, quizOpt)
       await saveCard(storage, vaultPath, next, deviceId, userId)
       await appendReview(storage, vaultPath, deviceId, log, userId)
       // 计入「共用池」的今日进度：只有首次学习算新卡、到期复习算复习
@@ -1381,6 +1393,8 @@ export default function App() {
               memoryMode={studyNode !== null}
               optionForCard={optionForCard}
               autoSwap={data.settings.autoSwap}
+              quiz={data.settings.quiz}
+              quizPool={quizPool}
             />
           )}
           {view === 'quick' && (
