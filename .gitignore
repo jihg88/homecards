@@ -19,6 +19,7 @@ android/app/src/main/assets/public/
 
 # 知识库数据（个人卡片/图片，绝不入库）
 vault/
+_conflicts/
 .syncthing/
 # 同步与本地配置
 sync/

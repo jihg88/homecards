@@ -74,6 +74,17 @@ export default function DeckOptionsPanel({
     return Number.isFinite(n) ? n : fallback
   }
 
+  /**
+   * 写本池额度。留空 = 去掉覆盖、回到池根方案的数字。
+   * 输入框失焦和「应用到本池」按钮都走这里，免得填了数字忘了点按钮。
+   */
+  const applyDeckLimits = () => {
+    onSetDeckLimits(poolRoot, {
+      dailyNew: deckNew.trim() === '' ? undefined : num(deckNew, poolOpt.dailyNew),
+      dailyReview: deckRev.trim() === '' ? undefined : num(deckRev, poolOpt.dailyReview),
+    })
+  }
+
   const choosePreset = (pid: string) => {
     setPresetId(pid)
     const p = presetOf(pid)
@@ -249,12 +260,33 @@ export default function DeckOptionsPanel({
             </div>
             {tab === 'preset' && (
               <>
-                <Row label="每日新卡片上限（张/天）">
-                  <NumInput value={draft.dailyNew} onChange={(v) => set('dailyNew', v)} />
-                </Row>
-                <Row label="每日复习上限（张/天）">
-                  <NumInput value={draft.dailyReview} onChange={(v) => set('dailyReview', v)} />
-                </Row>
+                {/* 共用池的子分区：额度只由池根决定，这里只读展示，避免"改了有显示但不生效" */}
+                {isPoolChild ? (
+                  <>
+                    <Row label="每日新卡片上限（张/天）">
+                      <span className="opt-ro-value">{lim.dailyNew}</span>
+                    </Row>
+                    <Row label="每日复习上限（张/天）">
+                      <span className="opt-ro-value">{lim.dailyReview}</span>
+                    </Row>
+                    <p className="hint" style={{ margin: '2px 0 0' }}>
+                      这两个数属于共用池「<b>{poolName}</b>」，由池根的方案/限额决定。
+                      在「{node.name}」里改数字<b>不会生效</b>，所以这里只显示实际值。
+                    </p>
+                    <div className="opt-actions">
+                      <button className="btn sm" onClick={() => setTab('deck')}>去「本池限额」调额度</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <Row label="每日新卡片上限（张/天）">
+                      <NumInput value={draft.dailyNew} onChange={(v) => set('dailyNew', v)} />
+                    </Row>
+                    <Row label="每日复习上限（张/天）">
+                      <NumInput value={draft.dailyReview} onChange={(v) => set('dailyReview', v)} />
+                    </Row>
+                  </>
+                )}
                 <Row label="与子分区共用每日上限">
                   <label className="checkbox" style={{ width: 'auto' }}>
                     <input
@@ -272,6 +304,12 @@ export default function DeckOptionsPanel({
                   子分区自己也绑了「共用」方案时，仍归到最上面那个共用池，不会各算一份。
                 </p>
                 <p className="hint">今日已学：新卡 {counters.new} · 复习 {counters.review}；本日剩余：新卡 {Math.max(0, lim.dailyNew - counters.new)} · 复习 {Math.max(0, lim.dailyReview - counters.review)}</p>
+                {(dl.dailyNew != null || dl.dailyReview != null) && (
+                  <p className="hint">
+                    ⚠ 本池在「本池限额」里有一层覆盖（{dl.dailyNew ?? poolOpt.dailyNew}/{dl.dailyReview ?? poolOpt.dailyReview}），
+                    优先级高于方案里的数字。要让它重新由方案决定，就到「本池限额」把这两个框清空。
+                  </p>
+                )}
               </>
             )}
             {tab === 'deck' && (
@@ -279,18 +317,17 @@ export default function DeckOptionsPanel({
                 <p className="hint" style={{ margin: '0 0 8px' }}>
                   这里的值写进<b>「{poolName}」</b>（本池根），{isPoolChild ? `不是「${node.name}」自己——共用池只有一个额度。` : '本分区就是池根。'}
                   留空 = 跟随该池的方案（{poolOpt.dailyNew}/{poolOpt.dailyReview}）。只在方案之上临时压一档，改方案时仍然保留。
+                  <br />
+                  <b>填完离开输入框就自动保存</b>，不用再点按钮。
                 </p>
                 <Row label="每日新卡片上限（留空=跟随方案）">
-                  <TextInput value={deckNew} placeholder={String(poolOpt.dailyNew)} onChange={setDeckNew} />
+                  <TextInput value={deckNew} placeholder={String(poolOpt.dailyNew)} onChange={setDeckNew} onBlur={applyDeckLimits} />
                 </Row>
                 <Row label="每日复习上限（留空=跟随方案）">
-                  <TextInput value={deckRev} placeholder={String(poolOpt.dailyReview)} onChange={setDeckRev} />
+                  <TextInput value={deckRev} placeholder={String(poolOpt.dailyReview)} onChange={setDeckRev} onBlur={applyDeckLimits} />
                 </Row>
                 <div className="opt-actions">
-                  <button className="btn sm" onClick={() => onSetDeckLimits(poolRoot, {
-                    dailyNew: deckNew.trim() === '' ? undefined : num(deckNew, poolOpt.dailyNew),
-                    dailyReview: deckRev.trim() === '' ? undefined : num(deckRev, poolOpt.dailyReview),
-                  })}>应用到本池（{poolName}）</button>
+                  <button className="btn sm" onClick={applyDeckLimits}>应用到本池（{poolName}）</button>
                 </div>
               </>
             )}
@@ -410,8 +447,10 @@ function NumInput({ value, onChange, step = 1 }: { value: number; onChange: (v: 
   )
 }
 
-function TextInput({ value, placeholder, onChange }: { value: string; placeholder: string; onChange: (v: string) => void }) {
-  return <input value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+function TextInput({ value, placeholder, onChange, onBlur }: {
+  value: string; placeholder: string; onChange: (v: string) => void; onBlur?: () => void
+}) {
+  return <input value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
 }
 
 function Select({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: { v: string; t: string }[] }) {
