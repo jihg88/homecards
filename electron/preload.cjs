@@ -16,4 +16,6 @@ contextBridge.exposeInMainWorld('homeCardsAPI', {
   openFolder: (p) => ipcRenderer.invoke('hc:openFolder', p),
   httpJson: (url) => ipcRenderer.invoke('hc:httpJson', url),
   httpBinary: (url) => ipcRenderer.invoke('hc:httpBinary', url),
+  syncthingEnsure: () => ipcRenderer.invoke('hc:syncthingEnsure'),
+  syncthingInfo: () => ipcRenderer.invoke('hc:syncthingInfo'),
 })

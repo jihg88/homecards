@@ -83,3 +83,44 @@ export async function triggerSync(cfg: SyncConfig): Promise<void> {
   const id = await resolveFolderId(cfg)
   await api(cfg, `/rest/db/scan?folder=${encodeURIComponent(id)}`, 'POST')
 }
+
+/**
+ * 本机同步服务是否活着。用不需要 API Key 的 /rest/noauth/health 探活，
+ * 这样没配置过 API Key 的机器也能判断「服务没开」还是「Key 填错了」。
+ */
+export async function probeService(cfg: SyncConfig): Promise<boolean> {
+  try {
+    const res = await fetch(`${cfg.host.replace(/\/$/, '')}/rest/noauth/health`, { method: 'GET' })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** 本机设备 ID（用于配对卡，只在本地显示，不外传） */
+export async function getMyDeviceId(cfg: SyncConfig): Promise<string> {
+  const st = await api<{ myID?: string }>(cfg, '/rest/system/status')
+  return (st.myID ?? '').replace(/\s/g, '').toUpperCase()
+}
+
+/**
+ * 电脑端自动补全：App 与 Syncthing 在同一台机器上，API Key 和文件夹 ID 能直接从
+ * 本机 config.xml 读出来，用户不用再去网页里复制粘贴。手机端拿不到，原样返回。
+ */
+export async function resolveLocalConfig(cfg: SyncConfig): Promise<SyncConfig> {
+  if (cfg.apiKey) return cfg
+  const info = await window.homeCardsAPI?.syncthingInfo?.()
+  if (!info?.apiKey) return cfg
+  return {
+    ...cfg,
+    enabled: true,
+    apiKey: info.apiKey,
+    folderId: cfg.folderId || info.folderId || 'homecards',
+  }
+}
+
+/** 统计当前已连接的设备数，配对完成后用来确认「真的连上了」 */
+export async function countConnectedPeers(cfg: SyncConfig): Promise<number> {
+  const conn = await api<{ connections?: Record<string, { connected?: boolean }> }>(cfg, '/rest/system/connections')
+  return Object.values(conn.connections ?? {}).filter((c) => c?.connected).length
+}

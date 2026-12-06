@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  DEFAULT_SYNC_CONFIG, loadSyncConfig, saveSyncConfig, syncStatus, triggerSync,
+  DEFAULT_SYNC_CONFIG, loadSyncConfig, saveSyncConfig, syncStatus, triggerSync, probeService, resolveLocalConfig,
   PRESET_ANDROID_PATH, type SyncConfig,
 } from '../storage/sync'
+import { IS_ANDROID } from '../storage/androidBridge'
+import PairingCard from './PairingCard'
 
 interface Props {
   onClose: () => void
@@ -18,14 +20,57 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
   const [status, setStatus] = useState<Awaited<ReturnType<typeof syncStatus>> | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [serviceUp, setServiceUp] = useState<boolean | null>(null)
+  const [pairOpen, setPairOpen] = useState(false)
   // 防呆：设备 ID 是 8 段 Base32（形如 XXXXXXX-XXXXXXX-...），API Key 是随机字符串
   const looksLikeDeviceId = /^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/i.test(cfg.apiKey.replace(/\s/g, ''))
 
   const refresh = useCallback(async () => {
+    const up = await probeService(cfg)
+    setServiceUp(up)
     setStatus(await syncStatus(cfg))
   }, [cfg])
 
   useEffect(() => { void refresh() }, [refresh])
+
+  // 电脑端自动补全 API Key / 文件夹 ID（本机 config.xml 能直接读，不必手工粘贴）
+  useEffect(() => {
+    if (IS_ANDROID || cfg.apiKey) return
+    let alive = true
+    ;(async () => {
+      const merged = await resolveLocalConfig(cfg)
+      if (!alive || !merged.apiKey) return
+      setCfg(merged)
+      saveSyncConfig(merged)
+    })()
+    return () => { alive = false }
+  }, [cfg])
+
+  /** 启动/唤醒同步服务：电脑端由主进程拉起，手机端只能跳到 Syncthing-Fork（系统不允许后台起服务） */
+  const wakeService = async () => {
+    setMsg('正在启动同步服务…')
+    if (!IS_ANDROID) {
+      const r = await window.homeCardsAPI?.syncthingEnsure?.()
+      setMsg(r?.message ?? '已尝试启动')
+      // 给它几秒钟起来
+      for (let i = 0; i < 20; i++) {
+        await new Promise((res) => setTimeout(res, 500))
+        if (await probeService(cfg)) { setServiceUp(true); break }
+      }
+      void refresh()
+      return
+    }
+    const r = await window.homeCardsAPI?.launchSyncthing?.()
+    if (r?.launched) {
+      setMsg('已打开 Syncthing-Fork，等它显示「已连接」后回到这里点刷新')
+      for (let i = 0; i < 30; i++) {
+        await new Promise((res) => setTimeout(res, 1000))
+        if (await probeService(cfg)) { setServiceUp(true); setMsg('同步服务已就绪，可以点「立即同步」了'); break }
+      }
+    } else {
+      setMsg('没找到 Syncthing-Fork，请先安装（F-Droid 或 GitHub Releases）')
+    }
+  }
 
   const doSync = async () => {
     setBusy(true)
@@ -73,6 +118,19 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
             <b>{status?.state ?? '检测中…'}</b>
             <span className="hint">{status?.detail ?? ''}</span>
           </div>
+          {serviceUp === false && (
+            <div className="sync-offline">
+              <b>同步服务没在运行</b>
+              <span className="hint">
+                {IS_ANDROID
+                  ? '手机上的 Syncthing-Fork 没启动（被系统清掉了）。点右边唤起它，等它跑起来再同步。'
+                  : '电脑上的 Syncthing 没起来，点右边由 App 启动它。'}
+              </span>
+              <button className="btn sm primary" onClick={() => void wakeService()}>
+                {IS_ANDROID ? '唤醒 Syncthing-Fork' : '启动同步服务'}
+              </button>
+            </div>
+          )}
           {status?.syncing && <div className="progress" style={{ margin: '10px 0' }}><div style={{ width: '45%' }} /></div>}
 
           <div className="field-label" style={{ marginTop: 18 }}>本机 Syncthing 连接设置（电脑和手机各填各的，不是共用一份）</div>
@@ -138,12 +196,14 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
         </div>
         <div className="modal-foot">
           <button className="btn" onClick={refresh}>刷新状态</button>
+          <button className="btn" onClick={() => setPairOpen(true)}>📇 配对卡</button>
           <button className="btn" onClick={() => { saveSyncConfig(cfg); setMsg('设置已保存') }}>保存设置</button>
           <div className="spacer" />
           <button className="btn" onClick={onClose}>关闭</button>
           <button className="btn primary" onClick={doSync} disabled={busy}>{busy ? '同步中…' : '🔄 立即同步'}</button>
         </div>
       </div>
+      {pairOpen && <PairingCard cfg={cfg} onClose={() => { setPairOpen(false); void refresh() }} />}
     </div>
   )
 }

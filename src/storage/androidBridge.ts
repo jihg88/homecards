@@ -22,6 +22,8 @@ interface VaultPlugin {
   readBinary(o: { path: string }): Promise<{ value: string }>
   writeBinary(o: { path: string; base64: string }): Promise<void>
   readMany(o: { paths: string[] }): Promise<{ files: Record<string, string> }>
+  launchSyncthing(): Promise<{ launched: boolean; packageName?: string }>
+  isSyncthingInstalled(): Promise<{ installed: boolean }>
   openFolder(o: { path: string }): Promise<void>
 }
 
@@ -43,6 +45,8 @@ function install(): void {
     readBinary: async (path) => (await V.readBinary({ path })).value,
     writeBinary: async (path, base64) => { await V.writeBinary({ path, base64 }) },
     readMany: async (paths) => (await V.readMany({ paths })).files,
+    launchSyncthing: async () => V.launchSyncthing(),
+    isSyncthingInstalled: async () => (await V.isSyncthingInstalled()).installed,
     openFolder: async (path) => { await V.openFolder({ path }) },
   }
 }

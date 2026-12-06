@@ -24,7 +24,7 @@ import { useDialog } from './ui/Dialogs'
 import UserDialog from './ui/UserDialog'
 import MemoryView from './ui/MemoryView'
 import SyncPanel from './ui/SyncPanel'
-import { loadSyncConfig, triggerSync } from './storage/sync'
+import { loadSyncConfig, saveSyncConfig, triggerSync, probeService, resolveLocalConfig } from './storage/sync'
 import { usePullToSync } from './ui/usePullToSync'
 import type { UserInfo } from './storage/users'
 import type { DeckStateFile } from './storage/decks'
@@ -169,12 +169,30 @@ export default function App() {
     return { ...d, cards }
   }, [storage, userId])
 
+  // 电脑端：从本机 Syncthing 的 config.xml 自动补出 API Key 与文件夹 ID，免手工粘贴
+  useEffect(() => {
+    if (IS_ANDROID) return
+    ;(async () => {
+      const cfg = loadSyncConfig()
+      if (cfg.apiKey) return
+      const merged = await resolveLocalConfig(cfg)
+      if (merged.apiKey) saveSyncConfig(merged)
+    })()
+  }, [])
+
   // 手机下拉同步：只在预览/记忆页生效，滚动到顶部时才触发
   const pullSync = useCallback(async () => {
     if (!vaultPath || pulling) return
     setPulling(true)
     try {
-      await triggerSync(loadSyncConfig())
+      const cfg = loadSyncConfig()
+      // 服务没在跑时，手机上只能跳到 Syncthing-Fork 把它带起来（系统不允许后台拉起别人的服务）
+      if (!(await probeService(cfg)) && IS_ANDROID && window.homeCardsAPI?.launchSyncthing) {
+        const r = await window.homeCardsAPI.launchSyncthing()
+        notify(r.launched ? '同步服务没在跑，已打开 Syncthing-Fork；等它跑起来再下拉一次' : '没找到 Syncthing-Fork，请先安装')
+        return
+      }
+      await triggerSync(cfg)
       await reload(vaultPath)
       notify('已触发同步')
     } catch (e) {

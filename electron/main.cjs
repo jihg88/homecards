@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
+const syncthing = require('./syncthing.cjs')
 
 const configPath = path.join(app.getPath('userData'), 'homecards-config.json')
 
@@ -147,9 +148,33 @@ app.whenReady().then(() => {
 
   createWindow()
 
+  // 电脑端：随 App 拉起 Syncthing（已在运行则不重复启动，也不接管）
+  syncthing.ensure(loadConfig()).then((r) => {
+    if (r.owned && r.home) {
+      const cfg = loadConfig()
+      cfg.syncthingHome = r.home
+      saveConfig(cfg)
+    }
+    global.__syncthingStart = r
+  }).catch(() => { /* 缺 syncthing 不影响主功能 */ })
+
+  ipcMain.handle('hc:syncthingEnsure', async () => syncthing.ensure(loadConfig()))
+  ipcMain.handle('hc:syncthingInfo', async () => syncthing.info(loadConfig()))
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+// 退出前先等服务把改动送出去，再关掉本次启动的 Syncthing
+let quitDone = false
+app.on('before-quit', (event) => {
+  if (quitDone) return
+  quitDone = true
+  event.preventDefault()
+  syncthing.stopOwned(30000)
+    .catch(() => { /* 关不掉也要退出 */ })
+    .finally(() => app.quit())
 })
 
 app.on('window-all-closed', () => {

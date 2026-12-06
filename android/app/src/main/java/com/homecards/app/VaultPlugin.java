@@ -84,6 +84,55 @@ public class VaultPlugin extends Plugin {
         f.delete();
     }
 
+    /** Syncthing-Fork 的几种包名（F-Droid / Play / 旧版官方） */
+    private static final String[] SYNCTHING_PACKAGES = {
+            "com.github.catfriend1.syncthingfork",
+            "com.github.catfriend1.syncthingandroid",
+            "com.nutomic.syncthingandroid",
+    };
+
+    /**
+     * 唤起 Syncthing-Fork。系统不允许 App 在后台拉起别人的前台服务（Android 8+ 后台限制、
+     * Android 12+ 前台服务启动限制），所以这里只能打开它的界面，由系统把服务带起来。
+     */
+    @PluginMethod
+    public void launchSyncthing(PluginCall call) {
+        try {
+            for (String pkg : SYNCTHING_PACKAGES) {
+                Intent i = getContext().getPackageManager().getLaunchIntentForPackage(pkg);
+                if (i == null) continue;
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(i);
+                JSObject o = new JSObject();
+                o.put("launched", true);
+                o.put("packageName", pkg);
+                call.resolve(o);
+                return;
+            }
+            JSObject o = new JSObject();
+            o.put("launched", false);
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("唤起失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void isSyncthingInstalled(PluginCall call) {
+        boolean found = false;
+        for (String pkg : SYNCTHING_PACKAGES) {
+            try {
+                getContext().getPackageManager().getPackageInfo(pkg, 0);
+                found = true;
+                break;
+            } catch (Exception ignored) {
+            }
+        }
+        JSObject o = new JSObject();
+        o.put("installed", found);
+        call.resolve(o);
+    }
+
     @PluginMethod
     public void selectVault(PluginCall call) {
         if (!check(call)) return;

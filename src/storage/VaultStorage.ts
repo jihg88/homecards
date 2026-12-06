@@ -34,6 +34,15 @@ export interface HomeCardsAPI {
   openFolder(path: string): Promise<void>
   httpJson?(url: string): Promise<string>
   httpBinary?(url: string): Promise<string>
+  /** 电脑端：确保本机 Syncthing 在跑（App 启动时主进程已自动调用） */
+  syncthingEnsure?(): Promise<{ running: boolean; owned: boolean; home?: string; exe?: string; message: string }>
+  syncthingInfo?(): Promise<{
+    running: boolean; owned: boolean; home?: string
+    apiKey?: string; folderId?: string; myID?: string
+  }>
+  /** 手机端：唤起 Syncthing-Fork（用户点了才会跳，系统不允许后台拉起） */
+  launchSyncthing?(): Promise<{ launched: boolean; packageName?: string }>
+  isSyncthingInstalled?(): Promise<boolean>
 }
 
 declare global {
