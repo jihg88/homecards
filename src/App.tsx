@@ -189,7 +189,9 @@ export default function App() {
       // 服务没在跑时，手机上只能跳到 Syncthing-Fork 把它带起来（系统不允许后台拉起别人的服务）
       if (!(await probeService(cfg)) && IS_ANDROID && window.homeCardsAPI?.launchSyncthing) {
         const r = await window.homeCardsAPI.launchSyncthing()
-        notify(r.launched ? '同步服务没在跑，已打开 Syncthing-Fork；等它跑起来再下拉一次' : '没找到 Syncthing-Fork，请先安装')
+        // 先把已经落盘的改动读进来，别让这次下拉白费
+        await reload(vaultPath)
+        notify(r.launched ? '同步服务没在跑，已打开 Syncthing-Fork；等它跑起来再下拉一次' : '没找到 Syncthing-Fork，已刷新本地内容')
         return
       }
       await triggerSync(cfg)

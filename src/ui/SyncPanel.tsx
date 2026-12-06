@@ -132,6 +132,21 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
             </div>
           )}
           {status?.syncing && <div className="progress" style={{ margin: '10px 0' }}><div style={{ width: '45%' }} /></div>}
+          {serviceUp === true && !cfg.apiKey && (
+            <div className="sync-offline">
+              <b>服务在跑，但还没填这台设备的 API Key</b>
+              <span className="hint">
+                {IS_ANDROID
+                  ? '在 Syncthing-Fork 里「☰ → 设置 → Syncthing 选项 → Syncthing API key」长按复制，回来粘到下面的输入框。'
+                  : '电脑端会自动读取，读不到时到 Syncthing 网页「操作 → 显示 API 密钥」复制。'}
+              </span>
+              {IS_ANDROID && (
+                <button className="btn sm primary" onClick={() => void window.homeCardsAPI?.launchSyncthing?.()}>
+                  去 Syncthing-Fork 取 Key
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="field-label" style={{ marginTop: 18 }}>本机 Syncthing 连接设置（电脑和手机各填各的，不是共用一份）</div>
           <div className="editor-grid" style={{ marginBottom: 8 }}>
@@ -197,7 +212,7 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
         <div className="modal-foot">
           <button className="btn" onClick={refresh}>刷新状态</button>
           <button className="btn" onClick={() => setPairOpen(true)}>📇 配对卡</button>
-          <button className="btn" onClick={() => { saveSyncConfig(cfg); setMsg('设置已保存') }}>保存设置</button>
+          <button className="btn" onClick={() => { saveSyncConfig(cfg); setMsg('设置已保存'); void refresh() }}>保存设置</button>
           <div className="spacer" />
           <button className="btn" onClick={onClose}>关闭</button>
           <button className="btn primary" onClick={doSync} disabled={busy}>{busy ? '同步中…' : '🔄 立即同步'}</button>

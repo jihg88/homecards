@@ -4,6 +4,7 @@ dist/
 .DS_Store
 .vite/
 release/
+release-*/
 android/.gradle/
 android/build/
 android/app/build/

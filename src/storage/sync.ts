@@ -30,17 +30,45 @@ export function saveSyncConfig(c: SyncConfig): void {
   localStorage.setItem(KEY, JSON.stringify(c))
 }
 
+import { Capacitor, CapacitorHttp } from '@capacitor/core'
+
+/**
+ * 访问本机 Syncthing 的 HTTP 层。
+ *
+ * 为什么不能直接用 fetch：Syncthing 的 REST 接口**不返回 CORS 头**（实测无 Access-Control-Allow-Origin）。
+ * 手机端页面跑在 https://localhost，访问 http://127.0.0.1:8384 属跨源，浏览器会直接抛 TypeError，
+ * 于是「服务明明在跑」也被判成「没在运行」。桌面端装载的是 file:// 页面（Electron 不做 CORS 检查）才能通。
+ * 所以原生平台一律走 CapacitorHttp（由原生层发请求，绕开 CORS 与明文流量限制）。
+ */
+async function httpText(
+  url: string,
+  method: 'GET' | 'POST',
+  headers?: Record<string, string>,
+): Promise<{ status: number; text: string }> {
+  if (Capacitor.isNativePlatform()) {
+    const res = await CapacitorHttp.request({
+      url,
+      method,
+      headers,
+      responseType: 'text',
+      connectTimeout: 2500,
+      readTimeout: 8000,
+    })
+    const data = res.data
+    return { status: res.status, text: typeof data === 'string' ? data : JSON.stringify(data ?? '') }
+  }
+  const res = await fetch(url, { method, headers })
+  return { status: res.status, text: await res.text() }
+}
+
 async function api<T>(cfg: SyncConfig, path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
-  const res = await fetch(`${cfg.host.replace(/\/$/, '')}${path}`, {
-    method,
-    headers: { 'X-API-Key': cfg.apiKey },
-  })
+  const res = await httpText(`${cfg.host.replace(/\/$/, '')}${path}`, method, { 'X-API-Key': cfg.apiKey })
   if (res.status === 403) {
     throw new Error('403：API Key 不正确。注意「设备 ID」不是 API Key —— 请到 Syncthing 网页「操作 → 显示 API 密钥」复制本机那一串随机字符')
   }
-  if (!res.ok) throw new Error(`Syncthing ${res.status}：请确认已启动且 API Key 正确`)
-  const text = await res.text()
-  return (text ? JSON.parse(text) : {}) as T
+  if (res.status === 0) throw new Error('连不上本机 Syncthing：服务没启动，或它没监听 127.0.0.1:8384')
+  if (res.status < 200 || res.status >= 300) throw new Error(`Syncthing ${res.status}：请确认已启动且 API Key 正确`)
+  return (res.text ? JSON.parse(res.text) : {}) as T
 }
 
 interface FolderState {
@@ -59,13 +87,22 @@ async function resolveFolderId(cfg: SyncConfig): Promise<string> {
 export async function syncStatus(cfg: SyncConfig): Promise<{ online: boolean; state: string; syncing: boolean; detail: string }> {
   if (!cfg.apiKey) return { online: false, state: '未配置', syncing: false, detail: '请填写本机 Syncthing 的 API Key' }
   try {
-    const conn = await api<{ connections?: Record<string, { connected?: boolean }> }>(cfg, '/rest/system/connections')
-    const connected = Object.values(conn.connections ?? {}).filter((c) => c?.connected).length
+    const conn = await api<{ connections?: Record<string, { connected?: boolean; address?: string; type?: string }> }>(
+      cfg, '/rest/system/connections',
+    )
+    const entries = Object.values(conn.connections ?? {})
+    const connected = entries.filter((c) => c?.connected)
+    // address 形如 192.168.1.7:22000（局域网直连）或 relay://xxx（中继）；type 亦为 tcp/relay 等
+    const relay = connected.some((c) => /^relay/i.test(c.address ?? '') || c.type === 'relay' || (c.address ?? '').includes('relay://'))
+    const peer = connected.length
+      ? `已连接 ${connected.length} 台${relay ? '（走中继，慢且易断）' : '（直连）'}`
+      : entries.length
+        ? `等待 ${entries.length} 台设备上线`
+        : '还没配对其他设备'
     const folderId = await resolveFolderId(cfg)
     const st = await api<FolderState>(cfg, `/rest/db/status?folder=${encodeURIComponent(folderId)}`)
     const state = st.state || 'unknown'
     const needKb = Math.round((st.needSize ?? 0) / 1024)
-    const peer = connected ? `已连接 ${connected} 台设备` : '等待配对设备上线'
     const pending = needKb ? `待同步 ${needKb} KB` : '已同步'
     return {
       online: true,                 // 能调通 REST 说明本机 Syncthing 服务正常
@@ -90,8 +127,8 @@ export async function triggerSync(cfg: SyncConfig): Promise<void> {
  */
 export async function probeService(cfg: SyncConfig): Promise<boolean> {
   try {
-    const res = await fetch(`${cfg.host.replace(/\/$/, '')}/rest/noauth/health`, { method: 'GET' })
-    return res.ok
+    const res = await httpText(`${cfg.host.replace(/\/$/, '')}/rest/noauth/health`, 'GET')
+    return res.status >= 200 && res.status < 300
   } catch {
     return false
   }
