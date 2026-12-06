@@ -48,7 +48,8 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
   const swapped = useMemo(() => (card ? shouldAutoSwap(card, autoSwap) : false), [card, autoSwap])
 
   // 单词卡发音：正常显示英文面时自动播；交换后只在翻出英文（显示背面）时自动播
-  const playAudio = useWordAudio(card, assetUrls, swapped, showBack)
+  // index 参与去重：同一张卡本轮再次出现时也要重新自动播放
+  const playAudio = useWordAudio(card, assetUrls, swapped, showBack, index)
 
   if (queue.length === 0) {
     return (

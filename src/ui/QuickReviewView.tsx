@@ -95,7 +95,8 @@ export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit
   })
 
   const hasAudio = Boolean(current && resolveAudio(current.transform?.audio, assetUrls))
-  const playAudio = useWordAudio(current ?? undefined, assetUrls, swapped, showBack)
+  // 每次换卡这三个计数至少有一个变化，用它给「本次展示」编号
+  const playAudio = useWordAudio(current ?? undefined, assetUrls, swapped, showBack, `${round}:${passed}:${mastered}`)
 
   const handlePass = () => {
     if (!current) return
