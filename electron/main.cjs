@@ -5,6 +5,25 @@ const syncthing = require('./syncthing.cjs')
 
 const configPath = path.join(app.getPath('userData'), 'homecards-config.json')
 
+let mainWindow = null
+
+/**
+ * 原子写：先写同目录临时文件再 rename 覆盖。
+ * 直接 writeFileSync 会先截断原文件，而 Syncthing 的扫描可能正好落在"已经截断、还没写完"的窗口里，
+ * 于是把半截 JSON 当成新版本推给手机 —— 对端读不出来，卡片就"消失"了（还要靠人肉找冲突副本）。
+ */
+function writeFileAtomic(p, data) {
+  fs.mkdirSync(path.dirname(p), { recursive: true })
+  const tmp = `${p}.tmp-${process.pid}`
+  try {
+    fs.writeFileSync(tmp, data)
+    fs.renameSync(tmp, p)
+  } catch (e) {
+    try { fs.unlinkSync(tmp) } catch { /* 临时文件可能没建成功 */ }
+    throw e
+  }
+}
+
 function loadConfig() {
   try {
     return JSON.parse(fs.readFileSync(configPath, 'utf8'))
@@ -38,6 +57,22 @@ function createWindow() {
   } else {
     win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
   }
+  mainWindow = win
+  win.on('closed', () => { mainWindow = null })
+}
+
+// 单实例：双开会是两个窗口同时读写同一个知识库（后写覆盖，还会读到对方写了一半的文件），
+// 而且第二个实例并不拥有真正在跑的那个 Syncthing，关掉它只会让人误以为"同步停了"。
+const gotTheLock = app.requestSingleInstanceLock()
+if (!gotTheLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  })
 }
 
 app.whenReady().then(() => {
@@ -73,8 +108,7 @@ app.whenReady().then(() => {
   ipcMain.handle('hc:read', async (_event, p) => fs.readFileSync(p, 'utf8'))
 
   ipcMain.handle('hc:write', async (_event, p, data) => {
-    fs.mkdirSync(path.dirname(p), { recursive: true })
-    fs.writeFileSync(p, data, 'utf8')
+    writeFileAtomic(p, data)
   })
 
   ipcMain.handle('hc:append', async (_event, p, line) => {
@@ -104,8 +138,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('hc:writeBinary', async (_event, p, base64) => {
-    fs.mkdirSync(path.dirname(p), { recursive: true })
-    fs.writeFileSync(p, Buffer.from(base64, 'base64'))
+    writeFileAtomic(p, Buffer.from(base64, 'base64'))
   })
 
   ipcMain.handle('hc:openFolder', async (_event, p) => {

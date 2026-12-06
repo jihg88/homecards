@@ -2,6 +2,7 @@
 import type { DeckOption } from '../core/model'
 import { DEFAULT_DECK_OPTIONS, defaultDeckOption, todayStr } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
+import { queueKey, serial } from './queue'
 
 export interface LimitsOverride { dailyNew?: number; dailyReview?: number }
 export interface TodayLimits extends LimitsOverride { date?: string }
@@ -88,7 +89,23 @@ function ensureDailyReset(d: DeckStateFile): DeckStateFile {
 }
 
 async function write(storage: VaultStorage, root: string, userId: string, d: DeckStateFile): Promise<void> {
-  await storage.write(join(root, pathOf(userId)), JSON.stringify(d, null, 2))
+  await storage.write(join(root, pathOf(userId)), JSON.stringify(d))
+}
+
+/**
+ * 读改写统一走同一把锁：复习时"评分（改卡片状态）+ 今日计数（改 decks.json）"会连续触发，
+ * 并发读改同一份文件会互相覆盖（计数丢失、剔除标记回滚）。
+ * 返回改完的状态，调用方可以直接更新内存，省掉一次整库重读。
+ */
+async function mutate(
+  storage: VaultStorage, root: string, userId: string, fn: (d: DeckStateFile) => void,
+): Promise<DeckStateFile> {
+  return serial(queueKey(root, userId, 'decks'), async () => {
+    const d = ensureDailyReset(await read(storage, root, userId))
+    fn(d)
+    await write(storage, root, userId, d)
+    return d
+  })
 }
 
 export async function loadDeckState(storage: VaultStorage, root: string, userId: string): Promise<DeckStateFile> {
@@ -100,19 +117,19 @@ export async function toggleSubscribe(
   storage: VaultStorage, root: string, userId: string,
   nodeId: string, on: boolean, descendants: (id: string) => string[],
 ): Promise<void> {
-  const d = await read(storage, root, userId)
-  const sub = new Set(d.subscribed)
-  const unsub = new Set(d.unsubscribed)
-  if (on) {
-    sub.add(nodeId)
-    for (const id of descendants(nodeId)) unsub.delete(id)
-  } else {
-    sub.delete(nodeId)
-    unsub.add(nodeId)
-  }
-  d.subscribed = [...sub]
-  d.unsubscribed = [...unsub]
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (s) => {
+    const sub = new Set(s.subscribed)
+    const unsub = new Set(s.unsubscribed)
+    if (on) {
+      sub.add(nodeId)
+      for (const id of descendants(nodeId)) unsub.delete(id)
+    } else {
+      sub.delete(nodeId)
+      unsub.add(nodeId)
+    }
+    s.subscribed = [...sub]
+    s.unsubscribed = [...unsub]
+  })
 }
 
 export interface NodeSubState { effective: boolean; excepted: boolean }
@@ -225,74 +242,72 @@ export function shareRoot(state: DeckStateFile, tree: TreeLike, nodeId: string):
 }
 
 export async function setDeckPreset(storage: VaultStorage, root: string, userId: string, nodeId: string, presetId: string): Promise<void> {
-  const d = await read(storage, root, userId)
-  d.deckPreset[nodeId] = presetId
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (d) => { d.deckPreset[nodeId] = presetId })
 }
 
 export async function savePreset(storage: VaultStorage, root: string, userId: string, opt: DeckOption): Promise<void> {
-  const d = await read(storage, root, userId)
-  d.presets[opt.id] = opt
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (d) => { d.presets[opt.id] = opt })
 }
 
 export async function setDeckLimits(storage: VaultStorage, root: string, userId: string, nodeId: string, limits: LimitsOverride): Promise<void> {
-  const d = await read(storage, root, userId)
-  const cur = { ...(d.deckLimits[nodeId] ?? {}) }
-  if (limits.dailyNew === undefined) delete cur.dailyNew; else cur.dailyNew = limits.dailyNew
-  if (limits.dailyReview === undefined) delete cur.dailyReview; else cur.dailyReview = limits.dailyReview
-  if (Object.keys(cur).length === 0) delete d.deckLimits[nodeId]; else d.deckLimits[nodeId] = cur
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (d) => {
+    const cur = { ...(d.deckLimits[nodeId] ?? {}) }
+    if (limits.dailyNew === undefined) delete cur.dailyNew; else cur.dailyNew = limits.dailyNew
+    if (limits.dailyReview === undefined) delete cur.dailyReview; else cur.dailyReview = limits.dailyReview
+    if (Object.keys(cur).length === 0) delete d.deckLimits[nodeId]; else d.deckLimits[nodeId] = cur
+  })
 }
 
 export async function setTodayLimits(storage: VaultStorage, root: string, userId: string, nodeId: string, limits: LimitsOverride): Promise<void> {
-  const d = await read(storage, root, userId)
-  const today = todayStr()
-  const cur: TodayLimits = { ...(d.todayLimits[nodeId] ?? {}), date: today }
-  if (limits.dailyNew === undefined) delete cur.dailyNew; else cur.dailyNew = limits.dailyNew
-  if (limits.dailyReview === undefined) delete cur.dailyReview; else cur.dailyReview = limits.dailyReview
-  if (cur.dailyNew === undefined && cur.dailyReview === undefined) delete d.todayLimits[nodeId]
-  else d.todayLimits[nodeId] = cur
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (d) => {
+    const today = todayStr()
+    const cur: TodayLimits = { ...(d.todayLimits[nodeId] ?? {}), date: today }
+    if (limits.dailyNew === undefined) delete cur.dailyNew; else cur.dailyNew = limits.dailyNew
+    if (limits.dailyReview === undefined) delete cur.dailyReview; else cur.dailyReview = limits.dailyReview
+    if (cur.dailyNew === undefined && cur.dailyReview === undefined) delete d.todayLimits[nodeId]
+    else d.todayLimits[nodeId] = cur
+  })
 }
 
 export async function setDeckPaused(storage: VaultStorage, root: string, userId: string, nodeId: string, paused: boolean): Promise<void> {
-  const d = await read(storage, root, userId)
-  const set = new Set(d.pausedDecks)
-  if (paused) set.add(nodeId); else set.delete(nodeId)
-  d.pausedDecks = [...set]
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (d) => {
+    const set = new Set(d.pausedDecks)
+    if (paused) set.add(nodeId); else set.delete(nodeId)
+    d.pausedDecks = [...set]
+  })
 }
 
 export async function setCardOverride(storage: VaultStorage, root: string, userId: string, cardId: string, state: 'in' | 'out' | null): Promise<void> {
-  const d = await read(storage, root, userId)
-  if (state === null) delete d.cardOverrides[cardId]
-  else d.cardOverrides[cardId] = state
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (d) => {
+    if (state === null) delete d.cardOverrides[cardId]
+    else d.cardOverrides[cardId] = state
+  })
 }
 
-/** 记录一次学习，用于每日上限计数 */
-export async function bumpDaily(storage: VaultStorage, root: string, userId: string, nodeId: string | null, kind: 'new' | 'review'): Promise<void> {
-  if (!nodeId) return
-  const d = ensureDailyReset(await read(storage, root, userId))
-  const c = d.daily.counts[nodeId] ?? { new: 0, review: 0 }
-  if (kind === 'new') c.new += 1; else c.review += 1
-  d.daily.counts[nodeId] = c
-  await write(storage, root, userId, d)
+/** 记录一次学习，用于每日上限计数；返回改完的状态供调用方更新内存 */
+export async function bumpDaily(
+  storage: VaultStorage, root: string, userId: string, nodeId: string | null, kind: 'new' | 'review',
+): Promise<DeckStateFile | null> {
+  if (!nodeId) return null
+  return mutate(storage, root, userId, (d) => {
+    const c = d.daily.counts[nodeId] ?? { new: 0, review: 0 }
+    if (kind === 'new') c.new += 1; else c.review += 1
+    d.daily.counts[nodeId] = c
+  })
 }
 
 /** 清空指定分区的今日学习计数（可传多个池根） */
 export async function clearDailyCounts(storage: VaultStorage, root: string, userId: string, nodeIds: string[]): Promise<void> {
-  const d = ensureDailyReset(await read(storage, root, userId))
-  for (const id of nodeIds) delete d.daily.counts[id]
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (d) => {
+    for (const id of nodeIds) delete d.daily.counts[id]
+  })
 }
 
 /** 批量清除卡片级「无需记忆」标记 */
 export async function clearCardOverrides(storage: VaultStorage, root: string, userId: string, cardIds: string[]): Promise<void> {
-  const d = await read(storage, root, userId)
-  for (const id of cardIds) delete d.cardOverrides[id]
-  await write(storage, root, userId, d)
+  await mutate(storage, root, userId, (d) => {
+    for (const id of cardIds) delete d.cardOverrides[id]
+  })
 }
 
 /** 某分区今日已学计数 */

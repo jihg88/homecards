@@ -30,6 +30,7 @@ export function clearQuickSession(): void {
 interface Props {
   cards: Card[]
   assetUrls: Record<string, string>
+  onNeedAssets?: (cards: Card[]) => void
   onExit: () => void
   restore?: boolean
   autoSwap?: AutoSwapSetting
@@ -43,7 +44,7 @@ function pickNext(pool: Card[], skipped: Set<string>): Card | null {
 }
 
 /** 临时复习：从选定范围复制牌库，随机抽卡；过=本轮跳过，掌握=移出牌库，直到牌库为空 */
-export default function QuickReviewView({ cards, assetUrls, onExit, restore, autoSwap }: Props) {
+export default function QuickReviewView({ cards, assetUrls, onNeedAssets, onExit, restore, autoSwap }: Props) {
   const saved = restore ? loadQuickSession() : null
   const [pool, setPool] = useState<Card[]>(() => {
     if (saved) {
@@ -64,6 +65,9 @@ export default function QuickReviewView({ cards, assetUrls, onExit, restore, aut
   const [round, setRound] = useState(saved?.round ?? 1)
   const [passed, setPassed] = useState(saved?.passed ?? 0)
   const [mastered, setMastered] = useState(saved?.mastered ?? 0)
+
+  // 临时复习同样只读当前这张卡的资源（牌库可能有几千张）
+  useEffect(() => { if (current) onNeedAssets?.([current]) }, [current, onNeedAssets])
 
   // 临时复习：单词类 50% 概率正反交换（音频仍绑定字母面）
   const swapped = useMemo(() => (current ? shouldQuickSwap(current, autoSwap) : false), [current, autoSwap])

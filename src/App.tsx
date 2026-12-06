@@ -8,7 +8,7 @@ import { getStorage, join } from './storage/VaultStorage'
 import { IS_ANDROID } from './storage/androidBridge'
 import {
   appendReview, deleteCard, loadAssetUrls, loadVault, loadReviewLogs,
-  saveCard, saveSettings, saveTree, type VaultData,
+  saveCard, saveSettings, saveTree, assetPathsOf, clearAssetCache, type VaultData,
 } from './storage/vault'
 import { compressImage } from './storage/image'
 import DeckTree from './ui/DeckTree'
@@ -26,6 +26,7 @@ import MemoryView from './ui/MemoryView'
 import SyncPanel from './ui/SyncPanel'
 import { loadSyncConfig, saveSyncConfig, triggerSync, probeService, resolveLocalConfig } from './storage/sync'
 import { usePullToSync } from './ui/usePullToSync'
+import { APP_VERSION } from './core/version'
 import type { UserInfo } from './storage/users'
 import type { DeckStateFile } from './storage/decks'
 import {
@@ -34,7 +35,7 @@ import {
   clearDailyCounts, clearCardOverrides,
 } from './storage/decks'
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
-import WordImportPanel, { type WordRow } from './ui/WordImportPanel'
+import WordImportPanel, { type WordRow, type ImportItem } from './ui/WordImportPanel'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
 import {
   addUser, currentUser, listUsers, removeUser, renameUser, switchUser, bulkResetUserSched,
@@ -151,8 +152,9 @@ export default function App() {
 
   const reload = useCallback(async (root: string, uidToUse = userId): Promise<VaultData> => {
     const d = await loadVault(storage, root, uidToUse)
-    const [urls, reviewLogs, ds] = await Promise.all([
-      loadAssetUrls(storage, root, d.cards),
+    // 不再整库加载资源：7000 张单词卡 / 500 张题图时，全量 base64 一次能把手机内存打满。
+    // 现在只按"屏幕上看得到的那几张"按需加载（见 ensureAssets），已加载的保留不重复读。
+    const [reviewLogs, ds] = await Promise.all([
       loadReviewLogs(storage, root, uidToUse),
       loadDeckState(storage, root, uidToUse),
     ])
@@ -163,11 +165,57 @@ export default function App() {
     const cards = d.cards.map((c) => ({ ...c, inReview: resolved.has(c.id) }))
     setData({ ...d, cards })
     setDeckState(ds)
-    setAssetUrls(urls)
     setLogs(reviewLogs)
     setUsers(await listUsers(storage, root))
     return { ...d, cards }
   }, [storage, userId])
+
+  // 资源按需加载：卡片列表/复习页只会把"当前画得出来"的卡交给 ensureAssets
+  const assetUrlsRef = useRef<Record<string, string>>({})
+  useEffect(() => { assetUrlsRef.current = assetUrls }, [assetUrls])
+  const loadingAssets = useRef<Set<string>>(new Set())
+
+  const ensureAssets = useCallback(async (cards: Card[]) => {
+    if (!vaultPath || !cards.length) return
+    const need = cards.filter((c) => assetPathsOf(c).some(
+      (p) => !assetUrlsRef.current[p] && !loadingAssets.current.has(p),
+    ))
+    if (!need.length) return
+    for (const c of need) for (const p of assetPathsOf(c)) loadingAssets.current.add(p)
+    try {
+      const urls = await loadAssetUrls(storage, vaultPath, need)
+      if (Object.keys(urls).length) {
+        setAssetUrls((prev) => {
+          const next = { ...prev, ...urls }
+          assetUrlsRef.current = next
+          return next
+        })
+      }
+    } catch {
+      // 单个资源读不出来不该影响列表
+    } finally {
+      for (const c of need) for (const p of assetPathsOf(c)) loadingAssets.current.delete(p)
+    }
+  }, [storage, vaultPath])
+
+  // 详情页 / 编辑器打开时才读那张卡的图与音频
+  useEffect(() => { if (detailCard) void ensureAssets([detailCard]) }, [detailCard, ensureAssets])
+  useEffect(() => { if (editingCard) void ensureAssets([editingCard]) }, [editingCard, ensureAssets])
+
+  /**
+   * 单卡写入内存：保存后不再整库 reload（7000 张卡时一次保存要读 7000 个文件、再解析一遍）。
+   * inReview 按当前订阅状态重新派生，和 reload 后的结果保持一致。
+   */
+  const upsertCard = useCallback((saved: Card, tree: VaultData['tree'], ds: DeckStateFile) => {
+    const resolved = resolveReviewIds({ [saved.id]: saved.partition }, ds, tree)
+    const next: Card = { ...saved, inReview: resolved.has(saved.id) }
+    setData((prev) => {
+      if (!prev) return prev
+      const exists = prev.cards.some((c) => c.id === next.id)
+      return { ...prev, cards: exists ? prev.cards.map((c) => (c.id === next.id ? next : c)) : [...prev.cards, next] }
+    })
+    return next
+  }, [])
 
   // 电脑端：从本机 Syncthing 的 config.xml 自动补出 API Key 与文件夹 ID，免手工粘贴
   useEffect(() => {
@@ -251,6 +299,10 @@ export default function App() {
   }, [storage, reload, notify, bootAndroid])
 
   const setVault = async (p: string) => {
+    // 换库：上一份资源的 base64 全部作废（不清会把旧库的图/音频一直留在内存里）
+    if (vaultPath) clearAssetCache(vaultPath)
+    setAssetUrls({})
+    assetUrlsRef.current = {}
     await storage.setVaultPath(p)
     setVaultPathState(p)
     goHome()
@@ -458,9 +510,9 @@ export default function App() {
     const nextCard = await persistDoodleMasks(collectImages(card))
     const follow = data.settings.favoriteSyncsReview && nextCard.favorite && !nextCard.inReview
     const saved = follow ? { ...nextCard, inReview: true } : nextCard
-    await saveCard(storage, vaultPath, saved, deviceId, userId)
-    await reload(vaultPath)
-    return saved
+    const stored = await saveCard(storage, vaultPath, saved, deviceId, userId)
+    // 只把这张卡塞进内存，省掉一次"读 7000 个卡片文件"的整库刷新
+    return upsertCard(stored, data.tree, deckState)
   }
 
   const saveCardNow = async (card: Card) => {
@@ -578,9 +630,8 @@ export default function App() {
   const forgetCard = async (card: Card) => {
     if (!vaultPath) return
     const next = { ...card, sched: { ease: 2.5, interval: 0, due: todayStr(), reps: 0, lapses: card.sched.lapses, lastReviewed: null, learningStep: 0 } }
-    await saveCard(storage, vaultPath, next, deviceId, userId)
-    await reload(vaultPath)
-    setDetailCard((prev) => (prev?.id === card.id ? next : prev))
+    const saved = await saveCard(storage, vaultPath, next, deviceId, userId)
+    patchCard(saved)
     notify('已重置为未学习，等待重新安排')
   }
 
@@ -588,9 +639,8 @@ export default function App() {
   const rescheduleCard = async (card: Card, days: number) => {
     if (!vaultPath) return
     const next = { ...card, sched: { ...card.sched, interval: days, due: addDays(todayStr(), days) } }
-    await saveCard(storage, vaultPath, next, deviceId, userId)
-    await reload(vaultPath)
-    setDetailCard((prev) => (prev?.id === card.id ? next : prev))
+    const saved = await saveCard(storage, vaultPath, next, deviceId, userId)
+    patchCard(saved)
     notify(`已安排在 ${days} 天后复习`)
   }
 
@@ -648,7 +698,7 @@ export default function App() {
 
   const batchDelete = async (cards: Card[]) => {
     if (!vaultPath) return
-    for (const c of cards) await deleteCard(storage, vaultPath, c.id, userId)
+    for (const c of cards) await deleteCard(storage, vaultPath, c.id, userId, deviceId)
     await reload(vaultPath)
     notify(`已删除 ${cards.length} 张`)
   }
@@ -754,8 +804,8 @@ export default function App() {
       transform: draft.audio ? { audio: draft.audio } : undefined,
       favorite: draft.favorite, inReview: draft.inReview,
     })
-    await saveCard(storage, vaultPath, card, deviceId, userId)
-    await reload(vaultPath)
+    const stored = await saveCard(storage, vaultPath, card, deviceId, userId)
+    upsertCard(stored, data.tree, deckState)
     const count = card.partition
       ? cardsInBranch(data.cards, data.tree, card.partition).length + 1
       : data.cards.length + 1
@@ -794,16 +844,25 @@ export default function App() {
 
   const rateCard = async (card: Card, rating: Rating) => {
     if (!vaultPath || !data) return
-    const wasNew = card.sched.reps === 0
-    const wasReview = card.sched.reps > 0 && card.sched.interval > 0
-    const { card: next, log } = applyRating(card, rating, optionForCard(card))
-    await saveCard(storage, vaultPath, next, deviceId, userId)
-    await appendReview(storage, vaultPath, deviceId, log, userId)
-    // 计入「共用池」的今日进度：只有首次学习算新卡、到期复习算复习
-    const poolRoot = card.partition ? shareRoot(deckState, data.tree, card.partition) : null
-    if (wasNew) await bumpDaily(storage, vaultPath, userId, poolRoot, 'new')
-    else if (wasReview) await bumpDaily(storage, vaultPath, userId, poolRoot, 'review')
-    await reload(vaultPath)
+    try {
+      const wasNew = card.sched.reps === 0
+      const wasReview = card.sched.reps > 0 && card.sched.interval > 0
+      const { card: next, log } = applyRating(card, rating, optionForCard(card))
+      await saveCard(storage, vaultPath, next, deviceId, userId)
+      await appendReview(storage, vaultPath, deviceId, log, userId)
+      // 计入「共用池」的今日进度：只有首次学习算新卡、到期复习算复习
+      const poolRoot = card.partition ? shareRoot(deckState, data.tree, card.partition) : null
+      if (wasNew || wasReview) {
+        const ds = await bumpDaily(storage, vaultPath, userId, poolRoot, wasNew ? 'new' : 'review')
+        if (ds) setDeckState(ds)
+      }
+      // 不再整库 reload：复习时每评一张都重读 7000 个卡片文件，手机上每张要白等半秒，
+      // 还把"连点评分"的重叠窗口拉长（以前丢进度就是这么来的）。这里只更新这一张卡和日志。
+      patchCard(next)
+      setLogs((prev) => [...prev, log])
+    } catch (e) {
+      notify(`评分保存失败：${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   // 记忆模式分区操作
@@ -885,11 +944,13 @@ export default function App() {
     const strip = (h: string) => h.replace(/<[^>]+>/g, '').trim().toLowerCase()
     const existing = new Set(data.cards.map((c) => strip(c.front)))
     let ok = 0, skip = 0, fail = 0
+    const items: ImportItem[] = []
     for (let i = 0; i < rows.length; i++) {
       if (shouldStop()) break
       const r = rows[i]
       if (existing.has(r.word.toLowerCase())) {
         skip++; progress(i + 1, rows.length, `跳过重复：${r.word}`)
+        items.push({ word: r.word, meaning: r.meaning, status: 'skip' })
         continue
       }
       try {
@@ -914,18 +975,21 @@ export default function App() {
           back: `<p>${escText(meaning)}</p>`,
           transform: audioPath ? { audio: audioPath } : undefined,
         }
-        await storage.write(join(vaultPath, 'cards', `${card.id}.json`), JSON.stringify(card, null, 2))
+        await storage.write(join(vaultPath, 'cards', `${card.id}.json`), JSON.stringify(card))
         existing.add(r.word.toLowerCase())
         ok++
         progress(i + 1, rows.length, r.word)
-      } catch {
+        items.push({ word: r.word, meaning, status: 'ok' })
+      } catch (e) {
         fail++
+        const reason = e instanceof Error ? e.message : String(e)
         progress(i + 1, rows.length, `失败：${r.word}`)
+        items.push({ word: r.word, meaning: r.meaning, status: 'fail', reason })
       }
       await new Promise((res) => setTimeout(res, 100))
     }
     await reload(vaultPath)
-    return { ok, skip, fail }
+    return { ok, skip, fail, items }
   }
 
   /** 批量补/修复单词发音：只处理单词牌型；repairAll=true 时连已有音频也重下 */
@@ -1211,6 +1275,17 @@ export default function App() {
             />
           )}
           {view === 'browse' && (
+            <>
+              {data.broken.length > 0 && (
+                <div className="notice-warn">
+                  <b>{data.broken.length} 个卡片文件读不出来</b>
+                  <span className="hint">
+                    文件还在库的 <code>cards/</code> 目录里，没有被删除。多半是同步扫描正好撞上写入（半截 JSON），
+                    等两端同步稳定后重新打开 App 通常会自行恢复；反复出现就把同步面板里的冲突副本收进隔离区再刷新。
+                    {data.broken.length > 0 && <><br />文件：{data.broken.slice(0, 5).join('、')}{data.broken.length > 5 ? ' …' : ''}</>}
+                  </span>
+                </div>
+              )}
             <CardList
               cards={sortedVisible}
               allCards={data.cards}
@@ -1221,6 +1296,7 @@ export default function App() {
               onResumeQuick={resumeQuickReview}
               tree={data.tree}
               assetUrls={assetUrls}
+              onNeedAssets={ensureAssets}
               title={title}
               scopeLabel={scopeLabel}
               onClearScope={() => { setFilterScope(null); setFilterCardIds(null); setFilterTags(null); setFilterFavoriteOnly(false); setFilterReviewOnly(false) }}
@@ -1230,7 +1306,7 @@ export default function App() {
               onEdit={(c) => { setEditingCard(c); setDetailCard(null); navigate('editor') }}
               onDelete={async (c) => {
                 try {
-                  await deleteCard(storage, vaultPath, c.id, userId)
+                  await deleteCard(storage, vaultPath, c.id, userId, deviceId)
                   await reload(vaultPath)
                   notify('卡片已删除')
                 } catch (e) {
@@ -1242,6 +1318,7 @@ export default function App() {
               onBatchTag={batchTag}
               onBatchDelete={batchDelete}
             />
+            </>
           )}
           {view === 'editor' && editingCard && (
             <CardEditor
@@ -1264,6 +1341,7 @@ export default function App() {
               key={reviewKey}
               queue={reviewQueue}
               assetUrls={assetUrls}
+              onNeedAssets={ensureAssets}
               onRate={rateCard}
               onExit={goBack}
               onEdit={(c) => { setEditingCard(c); navigate('editor') }}
@@ -1274,7 +1352,7 @@ export default function App() {
             />
           )}
           {view === 'quick' && (
-            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onExit={goBack} restore={quickRestore} autoSwap={data.settings.autoSwap} />
+            <QuickReviewView cards={quickCards} assetUrls={assetUrls} onNeedAssets={ensureAssets} onExit={goBack} restore={quickRestore} autoSwap={data.settings.autoSwap} />
           )}
           {view === 'mobile' && (
             <MobileCapture
@@ -1360,6 +1438,7 @@ export default function App() {
           userName={users.find((u) => u.id === userId)?.name}
           vaultPath={vaultPath ?? undefined}
           isAndroid={IS_ANDROID}
+          version={APP_VERSION}
           onOpenUsers={() => { setSettingsOpen(false); setUserOpen(true) }}
           onOpenSync={() => { setSettingsOpen(false); setSyncOpen(true) }}
           onCopyPath={() => {

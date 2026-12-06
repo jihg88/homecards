@@ -84,6 +84,28 @@ public class VaultPlugin extends Plugin {
         if (p != null) p.mkdirs();
     }
 
+    /**
+     * 原子写：同目录写临时文件 → rename 覆盖。
+     * 直接 new FileOutputStream(f, false) 会先截断，Syncthing 的扫描可能正好卡在这个中间状态，
+     * 把半截 JSON 推给其他设备；那边读不出来，卡片就"消失"了。
+     */
+    private void writeAtomic(File f, byte[] data) throws Exception {
+        mkdirs(f);
+        File tmp = new File(f.getParentFile(), f.getName() + ".tmp-" + android.os.Process.myPid());
+        try (FileOutputStream out = new FileOutputStream(tmp, false)) {
+            out.write(data);
+            out.getFD().sync();
+        }
+        if (!tmp.renameTo(f)) {
+            // 个别文件系统 rename 不能覆盖，退化成删除后重命名
+            f.delete();
+            if (!tmp.renameTo(f)) {
+                tmp.delete();
+                throw new java.io.IOException("重命名失败: " + f.getAbsolutePath());
+            }
+        }
+    }
+
     private void del(File f) {
         if (f.isDirectory()) {
             File[] kids = f.listFiles();
@@ -405,14 +427,22 @@ public class VaultPlugin extends Plugin {
         String p = call.getString("path"), data = call.getString("data");
         if (p == null || data == null) { call.reject("缺少 path/data"); return; }
         try {
-            File f = file(p);
-            mkdirs(f);
-            try (FileOutputStream out = new FileOutputStream(f, false)) {
-                out.write(data.getBytes(StandardCharsets.UTF_8));
-            }
+            writeAtomic(file(p), data.getBytes(StandardCharsets.UTF_8));
             call.resolve();
         } catch (Exception e) {
             call.reject("写入失败: " + e.getMessage());
+        }
+    }
+
+    /** 读文件最后一个字节，用来判断上一次追加有没有写完换行符 */
+    private int lastByte(File f) {
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+            long len = raf.length();
+            if (len <= 0) return -1;
+            raf.seek(len - 1);
+            return raf.read();
+        } catch (Exception e) {
+            return -1;
         }
     }
 
@@ -424,10 +454,13 @@ public class VaultPlugin extends Plugin {
         try {
             File f = file(p);
             mkdirs(f);
-            String old = f.exists() ? new String(bytes(f), StandardCharsets.UTF_8) : "";
-            String sep = (!old.isEmpty() && !old.endsWith("\n")) ? "\n" : "";
-            try (FileOutputStream out = new FileOutputStream(f, false)) {
-                out.write((old + sep + line + "\n").getBytes(StandardCharsets.UTF_8));
+            // 直接以追加模式写：复习日志/状态流水只增不减，每次"读全文再整份写回"是 O(n²)，
+            // 几千条以后每次评分都要重写几十 KB 到几 MB（还要让 Syncthing 重传一遍）。
+            boolean needSep = f.exists() && f.length() > 0 && lastByte(f) != '\n';
+            try (FileOutputStream out = new FileOutputStream(f, true)) {
+                if (needSep) out.write('\n');
+                out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
             }
             call.resolve();
         } catch (Exception e) {
@@ -476,10 +509,7 @@ public class VaultPlugin extends Plugin {
         if (p == null || b64 == null) { call.reject("缺少 path/base64"); return; }
         try {
             File f = file(p);
-            mkdirs(f);
-            try (FileOutputStream out = new FileOutputStream(f, false)) {
-                out.write(Base64.decode(b64, Base64.DEFAULT));
-            }
+            writeAtomic(f, Base64.decode(b64, Base64.DEFAULT));
             if (p.startsWith("assets/")) ensureNoMedia();
             call.resolve();
         } catch (Exception e) {

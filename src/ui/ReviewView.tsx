@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AutoSwapSetting, Card, DeckOption, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
@@ -10,7 +10,9 @@ import Lightbox from './Lightbox'
 interface Props {
   queue: Card[]
   assetUrls: Record<string, string>
-  onRate: (card: Card, rating: Rating) => void
+  onRate: (card: Card, rating: Rating) => Promise<void> | void
+  /** 只给当前这张卡加载图片/音频（7000 张卡不能全量读） */
+  onNeedAssets?: (cards: Card[]) => void
   onExit: () => void
   onEdit: (card: Card) => void
   onOpenDetail?: (card: Card) => void
@@ -21,11 +23,15 @@ interface Props {
 
 const RATINGS: Rating[] = ['pass', 'uncertain', 'sure', 'mastered']
 
-export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard, autoSwap }: Props) {
+export default function ReviewView({ queue, assetUrls, onNeedAssets, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard, autoSwap }: Props) {
   const [index, setIndex] = useState(0)
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const card = queue[index]
+
+  // 只预读当前这一张（下一张点评分时再读），避免复习一开始就把整个队列的音频/图片都读进内存
+  useEffect(() => { if (card) onNeedAssets?.([card]) }, [card, onNeedAssets])
 
   // 自动正反交换：复习若干次后按概率交换（音频绑定正面字母面，交换后不自动播）
   const swapped = useMemo(() => (card ? shouldAutoSwap(card, autoSwap) : false), [card, autoSwap])
@@ -63,10 +69,20 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
     return { __html: renderFace((card[srcSide] as string) || '', card, side, showBack, assetUrls) }
   }
 
-  const rate = (rating: Rating) => {
-    onRate(card, rating)
-    setIndex((i) => i + 1)
-    setShowBack(false)
+  /**
+   * 评分必须等写入完成再翻页：以前是"点了就翻"，连点两下时两次写会重叠，
+   * 后一次整份覆盖前一次 —— 表现就是某几张卡点了评分却没记上进度。
+   */
+  const rate = async (rating: Rating) => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await onRate(card, rating)
+    } finally {
+      setSaving(false)
+      setIndex((i) => i + 1)
+      setShowBack(false)
+    }
   }
 
   return (
@@ -117,7 +133,7 @@ export default function ReviewView({ queue, assetUrls, onRate, onExit, onEdit, o
       ) : (
         <div className="review-actions">
           {RATINGS.map((r) => (
-            <button key={r} className={`rate-btn ${r}`} onClick={() => rate(r)}>
+            <button key={r} className={`rate-btn ${r}`} onClick={() => void rate(r)} disabled={saving}>
               <strong>{RATING_LABELS[r]}</strong>
               <small>{ratingHint(r, card, optionForCard?.(card))}</small>
             </button>

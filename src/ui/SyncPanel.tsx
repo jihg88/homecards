@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   DEFAULT_SYNC_CONFIG, loadSyncConfig, saveSyncConfig, syncStatus, triggerSync, probeService, resolveLocalConfig,
   PRESET_ANDROID_PATH, type SyncConfig,
@@ -62,12 +62,19 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
     }
   }
 
-  const refresh = useCallback(async () => {
-    const up = await probeService(cfg)
+  const cfgRef = useRef(cfg)
+  useEffect(() => { cfgRef.current = cfg }, [cfg])
+
+  const refresh = useCallback(async (c?: SyncConfig) => {
+    // 注意：这里读的是"最近一次保存的配置"，不是输入框里的实时内容。
+    // 以前 refresh 依赖 cfg，输入 API Key 每敲一个字符就发一轮探测（服务没开时每次等 2.5s 超时），
+    // 手机上输入框会明显发涩，请求还越堆越多。
+    const cur = c ?? cfgRef.current
+    const up = await probeService(cur)
     setServiceUp(up)
-    setStatus(await syncStatus(cfg))
+    setStatus(await syncStatus(cur))
     void scanConflicts()
-  }, [cfg, scanConflicts])
+  }, [scanConflicts])
 
   useEffect(() => { void refresh() }, [refresh])
 
@@ -308,7 +315,7 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
           {msg && <p className="hint" style={{ color: 'var(--primary)' }}>{msg}</p>}
         </div>
         <div className="modal-foot">
-          <button className="btn" onClick={refresh}>刷新状态</button>
+          <button className="btn" onClick={() => void refresh()}>刷新状态</button>
           <button className="btn" onClick={() => setPairOpen(true)}>📇 配对卡</button>
           <div className="spacer" />
           <button className="btn" onClick={onClose}>关闭</button>

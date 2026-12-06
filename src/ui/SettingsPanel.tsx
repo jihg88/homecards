@@ -14,11 +14,13 @@ interface Props {
   onOpenUsers?: () => void
   onOpenSync?: () => void
   onCopyPath?: () => void
+  /** 当前 App 版本（显示在最下面，方便判断装的是哪一版） */
+  version?: string
 }
 
 export default function SettingsPanel({
   settings, logs, cards, onSaveSettings, onClose,
-  userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onCopyPath,
+  userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onCopyPath, version = '—',
 }: Props) {
   const [tab, setTab] = useState<'settings' | 'stats'>('settings')
   const [draft, setDraft] = useState<Settings>({ ...settings })
@@ -232,7 +234,7 @@ export default function SettingsPanel({
           )}
         </div>
         <div className="modal-foot">
-          <span className="hint">统计来自所有设备的 reviews/*.jsonl 累加</span>
+          <span className="hint">统计来自所有设备的 reviews/*.jsonl 累加 · HomeCards v{version}</span>
           <div className="spacer" />
           <button className="btn" onClick={onClose}>关闭</button>
           {tab === 'settings' && (

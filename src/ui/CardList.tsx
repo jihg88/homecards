@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Card, Tree } from '../core/model'
 import { isDue, partitionChain } from '../core/filter'
 import { todayStr } from '../core/model'
@@ -16,6 +16,8 @@ interface Props {
   onResumeQuick?: () => void
   tree: Tree
   assetUrls: Record<string, string>
+  /** 把"这一屏真正要画的卡片"报给上层，由它按需读取图片/音频（7000 张卡不能全量 base64） */
+  onNeedAssets?: (cards: Card[]) => void
   title: string
   scopeLabel: string | null
   onClearScope: () => void
@@ -34,9 +36,11 @@ interface Props {
  * 富文本转纯文本。列表每次重渲染都要跑一遍，手机上 innerHTML 解析不便宜，
  * 这里按原串缓存结果（同一张卡的正反面在列表里反复渲染时直接命中）。
  */
+/** 首屏与每次追加的卡片数量 */
+const PAGE_SIZE = 60
+
 const stripCache = new Map<string, string>()
-function stripHtml(html: string): string {
-  const hit = stripCache.get(html)
+function stripHtml(html: string): string {  const hit = stripCache.get(html)
   if (hit !== undefined) return hit
   const d = document.createElement('div')
   d.innerHTML = html
@@ -86,7 +90,7 @@ function ReviewIcon({ on }: { on: boolean }) {
 }
 
 export default function CardList({
-  cards, allCards, tree, assetUrls, title, scopeLabel, onClearScope,
+  cards, allCards, tree, assetUrls, onNeedAssets, title, scopeLabel, onClearScope,
   onOpen, onToggleFavorite, onToggleReview, onEdit, onDelete, onBatchFavorite, onBatchReview, onBatchTag, onBatchDelete,
   sortMode = 'manual', onSortMode, onReorder, hasQuickSession, onResumeQuick,
 }: Props) {
@@ -109,6 +113,25 @@ export default function CardList({
       : cards),
     [cards, q],
   )
+
+  // 分页渲染：7000 张卡一次性画出来会直接卡死（每行都要跑 innerHTML），
+  // 首屏只放 60 张，滚动到接近底部再追加；同时只给这一批卡片加载图片与音频。
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  useEffect(() => { setLimit(PAGE_SIZE) }, [cards, q])
+  const pageCards = useMemo(() => shownCards.slice(0, limit), [shownCards, limit])
+  useEffect(() => { onNeedAssets?.(pageCards) }, [pageCards, onNeedAssets])
+  const moreRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const el = moreRef.current
+    if (!el) return
+    const io = new IntersectionObserver((ents) => {
+      if (ents.some((e) => e.isIntersecting)) {
+        setLimit((l) => (l >= shownCards.length ? l : l + PAGE_SIZE))
+      }
+    }, { rootMargin: '600px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [shownCards.length])
 
   const toggleCheck = (id: string) => {
     setChecked((prev) => {
@@ -203,7 +226,7 @@ export default function CardList({
         <div className="empty">{q ? '没有匹配的卡片，换个关键词试试。' : <>这里还没有卡片。<br />点右上角「新增卡片」开始录入。</>}</div>
       ) : (
         <div className="card-table">
-          {shownCards.map((card) => {
+          {pageCards.map((card) => {
             const thumb = card.images[0] ? assetUrls[card.images[0]] : null
             const due = isDue(card, today)
             return (
@@ -263,6 +286,12 @@ export default function CardList({
               </div>
             )
           })}
+          {limit < shownCards.length && (
+            <div className="list-more" ref={moreRef}>
+              还有 {shownCards.length - limit} 张
+              <button className="btn sm" onClick={() => setLimit((l) => l + PAGE_SIZE * 4)}>再显示 {PAGE_SIZE * 4} 张</button>
+            </div>
+          )}
         </div>
       )}
     </div>

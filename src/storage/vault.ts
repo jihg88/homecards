@@ -1,11 +1,10 @@
 // vault 读写助手：初始化、加载、保存
 import type { Card, NoteTypes, ReviewLog, Settings, Tree } from '../core/model'
-import { DEFAULT_AUTO_SWAP, DEFAULT_SETTINGS, defaultSched } from '../core/model'
+import { DEFAULT_AUTO_SWAP, DEFAULT_SETTINGS } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
 import {
   appendUserReview, dropUserCardState, loadUserReviewLogs, loadUserStates, migrateDefaultUser, saveUserCardState,
 } from './users'
-import { readRegistryForUsers } from './users'
 import { isConflictName } from './conflicts'
 
 export const DEFAULT_TREE: Tree = {
@@ -95,6 +94,8 @@ export interface VaultData {
   noteTypes: NoteTypes
   cards: Card[]
   settings: Settings
+  /** 解析失败 / 被同步写坏而读不出来的卡片文件名（界面上提示，不静默丢弃） */
+  broken: string[]
 }
 
 export async function loadVault(storage: VaultStorage, root: string, userId = 'u-default'): Promise<VaultData> {
@@ -121,13 +122,20 @@ export async function loadVault(storage: VaultStorage, root: string, userId = 'u
   const raw = storage.readMany
     ? await storage.readMany(paths)
     : Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await storage.read(p)] as const)))
-  const cards = paths
-    .map((p) => {
-      const text = raw[p]
-      if (text == null) return null
-      try { return JSON.parse(text) as Card } catch { return null }
-    })
-    .filter((c): c is Card => Boolean(c))
+  const cards: Card[] = []
+  const broken: string[] = []
+  for (const p of paths) {
+    const text = raw[p]
+    if (text == null) { broken.push(p.split('/').pop() ?? p); continue }
+    try {
+      const parsed = JSON.parse(text) as Card
+      if (!parsed || !parsed.id) throw new Error('缺少 id')
+      cards.push(parsed)
+    } catch {
+      // 半截 JSON（同步扫描撞上写入）或人工改坏的卡片：记下来给界面提示
+      broken.push(p.split('/').pop() ?? p)
+    }
+  }
   // 旧数据迁移：无 inReview 字段时按原 favorite 推断；无 tags 时补空数组；旧牌型映射
   const compat = cards.map((c) => ({
     ...c,
@@ -143,28 +151,24 @@ export async function loadVault(storage: VaultStorage, root: string, userId = 'u
     const s = states[c.id]
     return s ? { ...c, favorite: s.favorite, inReview: s.inReview, sched: s.sched } : c
   })
-  migrated.sort((a, b) => a.updated.localeCompare(b.updated))
-  return { tree, noteTypes, cards: migrated, settings: await loadSettings(storage, root) }
+  migrated.sort((a, b) => (a.updated ?? '').localeCompare(b.updated ?? ''))
+  return { tree, noteTypes, cards: migrated, settings: await loadSettings(storage, root), broken }
 }
 
 export async function saveCard(storage: VaultStorage, root: string, card: Card, deviceId: string, userId = 'u-default'): Promise<Card> {
   const next: Card = { ...card, updated: new Date().toISOString(), updatedBy: deviceId }
-  // 卡片文件保留一份状态作为基准（兼容旧版/其他设备），运行时以用户状态为准
-  await storage.write(join(root, 'cards', `${next.id}.json`), JSON.stringify(next, null, 2))
-  await saveUserCardState(storage, root, userId, next)
-  // 其他用户尚未持有这张卡时，补一份全新状态，保证切换用户后牌库内容一致但进度独立
-  const reg = await readRegistryForUsers(storage, root)
-  for (const u of reg.users) {
-    if (u.id === userId) continue
-    const states = await loadUserStates(storage, root, u.id)
-    if (!states[next.id]) await saveUserCardState(storage, root, u.id, { ...next, favorite: false, inReview: false, sched: defaultSched() })
-  }
+  // 卡片文件保留一份状态作为基准（兼容旧版/其他设备），运行时以用户状态为准。
+  // 不缩进：7000 张卡时 pretty-print 会白白多出 2~3 倍体积（桥上传输、Syncthing 重传都吃亏）
+  await storage.write(join(root, 'cards', `${next.id}.json`), JSON.stringify(next))
+  await saveUserCardState(storage, root, userId, next, deviceId)
   return next
 }
 
-export async function deleteCard(storage: VaultStorage, root: string, id: string, userId = 'u-default'): Promise<void> {
+export async function deleteCard(
+  storage: VaultStorage, root: string, id: string, userId = 'u-default', deviceId = 'unknown',
+): Promise<void> {
   await storage.remove(join(root, 'cards', `${id}.json`))
-  await dropUserCardState(storage, root, userId, id)
+  await dropUserCardState(storage, root, userId, id, deviceId)
 }
 
 export async function saveTree(storage: VaultStorage, root: string, tree: Tree, deviceId: string): Promise<void> {
@@ -181,28 +185,65 @@ export async function appendReview(storage: VaultStorage, root: string, deviceId
  * 资源（图片/音频）data URL 缓存。
  * 手机上每读一个二进制都要走一次 JSBridge + base64 编码，全库资源重读一次就是好几秒；
  * 资源文件名带时间戳+随机串、写完即不变，因此按 路径 缓存是安全的。
+ * 但卡库会越攒越大（7000 个单词音频 + 几百张题图），缓存必须有上限，
+ * 否则 WebView 的 JS 堆会被 base64 撑爆 —— 超了按"最久未用"淘汰。
  */
 const assetCache = new Map<string, string>()
+const ASSET_CACHE_MAX = 48 * 1024 * 1024   // 约 48 MB（base64 后的字符数）
+let assetCacheBytes = 0
+
+function cacheGet(key: string): string | undefined {
+  const v = assetCache.get(key)
+  if (v === undefined) return undefined
+  // 命中后移到队尾，实现 LRU
+  assetCache.delete(key)
+  assetCache.set(key, v)
+  return v
+}
+
+function cacheSet(key: string, url: string): void {
+  if (assetCache.has(key)) {
+    const old = assetCache.get(key)!.length
+    assetCache.delete(key)
+    assetCacheBytes -= old
+  }
+  assetCache.set(key, url)
+  assetCacheBytes += url.length
+  while (assetCacheBytes > ASSET_CACHE_MAX && assetCache.size > 1) {
+    const oldest = assetCache.keys().next().value as string
+    assetCacheBytes -= assetCache.get(oldest)!.length
+    assetCache.delete(oldest)
+  }
+}
 
 /** 清空缓存：资源被覆盖写（极少见）或切换知识库时调用 */
 export function clearAssetCache(root?: string): void {
-  if (!root) { assetCache.clear(); return }
+  if (!root) { assetCache.clear(); assetCacheBytes = 0; return }
   const prefix = `${root}|`
-  for (const k of [...assetCache.keys()]) if (k.startsWith(prefix)) assetCache.delete(k)
+  for (const k of [...assetCache.keys()]) {
+    if (!k.startsWith(prefix)) continue
+    assetCacheBytes -= assetCache.get(k)!.length
+    assetCache.delete(k)
+  }
+}
+
+/** 一张卡引用到的所有本地资源路径（含涂鸦遮罩与发音音频） */
+export function assetPathsOf(c: Card): string[] {
+  const out: string[] = []
+  for (const p of c.images ?? []) out.push(p)
+  for (const p of Object.values(c.doodleMasks ?? {})) out.push(p)
+  const audio = c.transform?.audio
+  if (audio && !/^https?:/i.test(audio)) out.push(audio)
+  return out
 }
 
 export async function loadAssetUrls(storage: VaultStorage, root: string, cards: Card[]): Promise<Record<string, string>> {
   const paths = new Set<string>()
-  for (const c of cards) {
-    for (const p of c.images) paths.add(p)
-    for (const p of Object.values(c.doodleMasks ?? {})) paths.add(p)
-    const audio = c.transform?.audio
-    if (audio && !/^https?:/i.test(audio)) paths.add(audio)
-  }
+  for (const c of cards) for (const p of assetPathsOf(c)) paths.add(p)
   const out: Record<string, string> = {}
   const todo: string[] = []
   for (const p of paths) {
-    const hit = assetCache.get(`${root}|${p}`)
+    const hit = cacheGet(`${root}|${p}`)
     if (hit) out[p] = hit
     else todo.push(p)
   }
@@ -211,7 +252,7 @@ export async function loadAssetUrls(storage: VaultStorage, root: string, cards: 
     try {
       const b64 = await storage.readBinary(join(root, p))
       const url = `${mimeOf(p)};base64,${b64}`
-      assetCache.set(`${root}|${p}`, url)
+      cacheSet(`${root}|${p}`, url)
       out[p] = url
     } catch {
       // 资源缺失时跳过
