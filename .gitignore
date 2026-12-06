@@ -9,6 +9,9 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+# 发布签名（绝！不！入！库：公开后会被人伪造同名包）
+android/keystore/
+android/keystore.properties
 android/captures/
 android/.idea/
 android/app/src/main/assets/public/
