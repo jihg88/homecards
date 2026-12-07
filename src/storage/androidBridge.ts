@@ -25,6 +25,9 @@ interface VaultPlugin {
   launchSyncthing(): Promise<{ launched: boolean; packageName?: string }>
   isSyncthingInstalled(): Promise<{ installed: boolean }>
   openUrl(o: { url: string }): Promise<void>
+  pickImportFile(): Promise<{ name: string; base64: string } | null>
+  saveExportFile(o: { name: string; base64: string }): Promise<{ ok: boolean; path?: string }>
+  listDownloads(): Promise<{ files: { name: string; path: string; size: number }[] }>
   installSyncApp(): Promise<{ installed: boolean; needsPermission: boolean; launched?: boolean }>
   httpRequest(o: { url: string; method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string; finalUrl?: string }>
   openFolder(o: { path: string }): Promise<void>
@@ -51,6 +54,9 @@ function install(): void {
     launchSyncthing: async () => V.launchSyncthing(),
     isSyncthingInstalled: async () => (await V.isSyncthingInstalled()).installed,
     openUrl: async (url) => { await V.openUrl({ url }) },
+    pickImportFile: async () => (await V.pickImportFile()) ?? null,
+    saveExportFile: async (o) => (await V.saveExportFile(o)).ok,
+    listDownloads: async () => V.listDownloads(),
     installSyncApp: async () => V.installSyncApp(),
     httpRequest: async (o) => V.httpRequest({ method: 'GET', ...o }),
     openFolder: async (path) => { await V.openFolder({ path }) },

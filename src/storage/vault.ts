@@ -1,6 +1,6 @@
 // vault 读写助手：初始化、加载、保存
 import type { Card, NoteTypes, ReviewLog, Settings, Tree } from '../core/model'
-import { DEFAULT_AUTO_SWAP, DEFAULT_SETTINGS, defaultSched } from '../core/model'
+import { DEFAULT_AUTO_SWAP, DEFAULT_QUIZ, DEFAULT_SETTINGS, defaultSched } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
 import {
   appendUserReview, dropUserCardState, loadUserReviewLogs, loadUserStates, migrateDefaultUser, saveUserCardState,
@@ -294,9 +294,14 @@ export async function loadSettings(storage: VaultStorage, root: string): Promise
   try {
     const raw = JSON.parse(await storage.read(join(root, 'settings.json'))) as Partial<Settings>
     // autoSwap 是后加字段，旧库可能缺失或字段不全，逐项补默认
+    const quiz = { ...DEFAULT_QUIZ, ...(raw.quiz ?? {}) }
+    // 0.5.2：新学快测改为固定 4 轮。旧库里存的是老默认 3，静默升级到 4；
+    // 用户若自己改成别的值（含再次改成 3 以上）则不再动。
+    if (quiz.passTarget === 3) quiz.passTarget = 4
     return {
       ...DEFAULT_SETTINGS,
       ...raw,
+      quiz,
       autoSwap: { ...DEFAULT_AUTO_SWAP, ...(raw.autoSwap ?? {}) },
     }
   } catch {

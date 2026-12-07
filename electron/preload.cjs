@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('homeCardsAPI', {
   readMany: (paths) => ipcRenderer.invoke('hc:readMany', paths),
   writeBinary: (p, base64) => ipcRenderer.invoke('hc:writeBinary', p, base64),
   openFolder: (p) => ipcRenderer.invoke('hc:openFolder', p),
+  pickImportFile: () => ipcRenderer.invoke('hc:pickImportFile'),
+  saveExportFile: (o) => ipcRenderer.invoke('hc:saveExportFile', o),
   httpJson: (url) => ipcRenderer.invoke('hc:httpJson', url),
   httpBinary: (url) => ipcRenderer.invoke('hc:httpBinary', url),
   syncthingEnsure: () => ipcRenderer.invoke('hc:syncthingEnsure'),

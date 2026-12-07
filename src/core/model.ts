@@ -183,14 +183,14 @@ export interface QuizSetting {
   mode: 'mixed' | 'flashcard' | 'quiz'
   newSeconds: number      // 新学限时秒数，0 = 不限时
   reviewSeconds: number   // 复习限时秒数，0 = 不限时
-  passTarget: number      // 新学累计答对几次毕业（默认 3）
+  passTarget: number      // 新学累计答对几次毕业（默认 4：英中×2 + 中英×2）
   enToCn: boolean         // 看英文选中文
   cnToEn: boolean         // 看中文选英文（与上一项可同时开，交替出现）
   spelling: boolean       // 拼写输入（看英文/音标写单词）
 }
 
 export const DEFAULT_QUIZ: QuizSetting = {
-  mode: 'mixed', newSeconds: 10, reviewSeconds: 5, passTarget: 3,
+  mode: 'mixed', newSeconds: 10, reviewSeconds: 5, passTarget: 4,
   enToCn: true, cnToEn: true, spelling: false,
 }
 

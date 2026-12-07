@@ -375,15 +375,14 @@ img { max-width: 100%; }
   .review-card img { max-height: 50vh; }
   .review-actions { grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .rate-btn { padding: 14px 6px; min-height: 56px; }
-  /* 复习页头部：标题与按钮不折行，统计信息压缩 */
-  .review-head { flex-wrap: nowrap; gap: 8px; }
-  .review-head .crumb { white-space: nowrap; font-size: 15px; }
+  /* 复习页头部：标题与按钮占第一行，统计信息独占第二行，避免被按钮挤成省略号 */
+  .review-head { flex-wrap: wrap; gap: 8px; row-gap: 4px; }
+  .review-head .crumb { white-space: nowrap; font-size: 15px; order: 0; }
+  .review-head .spacer { display: none; }
+  .review-head .btn { flex: 0 0 auto; white-space: nowrap; min-height: 36px; padding: 0 10px; font-size: 12px; order: 1; }
   .review-head .substat {
-    flex: 1 1 auto; min-width: 0; font-size: 11px; white-space: nowrap;
+    order: 2; flex: 1 1 100%; min-width: 0; font-size: 11px; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
-  }
-  .review-head .btn {
-    flex: 0 0 auto; white-space: nowrap; min-height: 36px; padding: 0 10px; font-size: 12px;
   }
 
   .overlay { padding: 10px; align-items: flex-end; }
@@ -721,13 +720,33 @@ img { max-width: 100%; }
   .welcome-actions .btn { width: 100%; }
 }
 
-/* —— 弹窗底部按钮在窄屏上等宽换行，主按钮独占一行 —— */
+/* —— 弹窗在窄屏上重排：取消独占一行，两个主操作等宽；筛选页签/高级设置不挤 —— */
 @media (max-width: 720px) {
-  .modal-foot { flex-wrap: wrap; }
+  .modal-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .modal-foot .spacer { display: none; }
-  .modal-foot .btn { flex: 1 1 0; min-width: 0; justify-content: center; padding-left: 6px; padding-right: 6px; white-space: nowrap; }
-  .modal-foot .btn.primary { flex: 2 1 0; }
+  .modal-foot .btn { width: 100%; min-height: 42px; justify-content: center; padding-left: 6px; padding-right: 6px; white-space: nowrap; }
+  /* 说明文字等非按钮元素独占整行，按钮两两并排、主操作再独占一行 */
+  .modal-foot > *:not(.btn):not(.spacer) { grid-column: 1 / -1; }
+  .modal-foot .btn.primary { flex: unset; grid-column: 1 / -1; }
+  .modal-foot .btn:only-child { grid-column: 1 / -1; }
+  .tabs button { flex: 1 1 0; min-width: 0; padding: 9px 4px; font-size: 13px; }
+  .filter-rules { flex-direction: column; align-items: stretch; gap: 6px; }
+  .filter-rules .field-label { width: auto; margin: 0; }
+  .quick-opts { border-color: var(--primary, #3b82f6); }
+  .quick-opts-toggle { flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; font-size: 14px; }
+  .quick-opts-toggle small { margin-left: 0; font-weight: 600; }
 }
+
+/* —— 快测角落小按钮与结束页兜底 —— */
+.quiz-panel { position: relative; }
+.quiz-corner-actions { position: absolute; right: 10px; bottom: 8px; display: flex; gap: 6px; }
+.quiz-mini {
+  border: 0; background: transparent; color: var(--muted-foreground, #888);
+  font-size: 11px; padding: 4px 6px; cursor: pointer; border-radius: 6px;
+}
+.quiz-mini:hover { background: var(--muted, #f3f3f3); color: var(--foreground, #222); }
+.review-finish .empty { min-height: 50vh; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+.review-finish .empty .btn { min-height: 44px; }
 
 /* —— 单词快测：限时四选一 / 拼写 —— */
 .review-quiz-wrap { display: flex; justify-content: center; margin-top: 18px; }

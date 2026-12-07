@@ -110,9 +110,9 @@ export default function FilterDialog({
             <label className="checkbox"><input type="checkbox" checked={reviewOnly} onChange={(e) => setReviewOnly(e.target.checked)} /> 📚 只显示纳入背诵</label>
           </div>
           <div className="tabs">
-            <button className={tab === 'partition' ? 'active' : ''} onClick={() => setTab('partition')}>按分区多选</button>
-            <button className={tab === 'tag' ? 'active' : ''} onClick={() => setTab('tag')}>按标签筛选</button>
-            <button className={tab === 'card' ? 'active' : ''} onClick={() => setTab('card')}>手动勾选卡片</button>
+            <button className={tab === 'partition' ? 'active' : ''} title="按分区多选" onClick={() => setTab('partition')}>按分区</button>
+            <button className={tab === 'tag' ? 'active' : ''} title="按标签筛选" onClick={() => setTab('tag')}>按标签</button>
+            <button className={tab === 'card' ? 'active' : ''} title="手动勾选卡片" onClick={() => setTab('card')}>按卡片</button>
           </div>
 
           {tab === 'partition' ? (
@@ -194,7 +194,7 @@ export default function FilterDialog({
           <span className="hint">未选任何条件 = 全部卡片 · 可用标签 {tagsInUse.length} 个</span>
           <div className="spacer" />
           <button className="btn" onClick={onClose}>取消</button>
-          <button className="btn" onClick={() => apply('quick')}>⚡ 开始临时复习</button>
+          <button className="btn" onClick={() => apply('quick')}>⚡ 临时复习</button>
           <button className="btn primary" onClick={() => apply('browse')}>应用到浏览</button>
         </div>
       </div>

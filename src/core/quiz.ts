@@ -78,7 +78,28 @@ export function useQuiz(card: Card, quiz: QuizSetting | undefined, inReview: boo
   return !inReview
 }
 
-/** 本次用哪种题型：按卡片 id + 复习次数稳定轮转，避免刷新就变 */
+/**
+ * 新学快测的固定 4 轮：英→中两次，再中→英两次。
+ * 0.5.2 起常规记忆的新学用卡片自己的 learningStep 对齐，不再按本轮作答次数或 sched.reps 轮转。
+ * 若用户只开启了一个方向，就四次都用那个方向；拼写仍只在旧路径/临时复习里用。
+ */
+export const NEW_QUIZ_SEQUENCE: QuizKind[] = ['en2cn', 'en2cn', 'cn2en', 'cn2en']
+
+/**
+ * 新学快测题型：按卡片自身的「学习步骤」对齐，而不是本轮作答次数。
+ * 这样答错回退到第 0 步时，题型也一起回到「英→中」，不会出现"第 3 步却在考中→英"的错位。
+ * 只开一个方向时全程用那个方向。
+ */
+export function pickNewKind(card: Card, q: QuizSetting | undefined): QuizKind {
+  const cfg = q ?? DEFAULT_QUIZ
+  const enabled = NEW_QUIZ_SEQUENCE.filter((k) => (k === 'en2cn' ? cfg.enToCn : cfg.cnToEn))
+  if (!enabled.length) return 'en2cn'
+  if (enabled.length === 1) return enabled[0]
+  const step = typeof card.sched.learningStep === 'number' ? card.sched.learningStep : 0
+  return enabled[Math.min(Math.max(0, step), enabled.length - 1)]
+}
+
+/** 到期复习（闪卡）/临时复习用：按复习次数稳定轮转，避免刷新就变 */
 export function pickKind(card: Card, q: QuizSetting | undefined): QuizKind {
   const cfg = q ?? DEFAULT_QUIZ
   const kinds: QuizKind[] = []

@@ -38,4 +38,29 @@ public class MainActivity extends BridgeActivity {
             }
         }
     }
+
+    /**
+     * 系统返回键/手势导航：先把返回交给 WebView 的应用内历史（记忆/复习页返回上一页），
+     * 只有在根页面连按两次才真正退出，避免手感上"一按就退出 App"。
+     */
+    private long lastBackAt = 0;
+
+    @Override
+    public void onBackPressed() {
+        try {
+            android.webkit.WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+            if (wv != null && wv.canGoBack()) {
+                wv.goBack();
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastBackAt < 2000) {
+            super.onBackPressed();
+            return;
+        }
+        lastBackAt = now;
+        android.widget.Toast.makeText(this, "再按一次退出 HomeCards", android.widget.Toast.LENGTH_SHORT).show();
+    }
 }

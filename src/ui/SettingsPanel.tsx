@@ -13,6 +13,7 @@ interface Props {
   isAndroid?: boolean
   onOpenUsers?: () => void
   onOpenSync?: () => void
+  onOpenPack?: () => void
   onCopyPath?: () => void
   /** 当前 App 版本（显示在最下面，方便判断装的是哪一版） */
   version?: string
@@ -20,7 +21,7 @@ interface Props {
 
 export default function SettingsPanel({
   settings, logs, cards, onSaveSettings, onClose,
-  userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onCopyPath, version = '—',
+  userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onOpenPack, onCopyPath, version = '—',
 }: Props) {
   const [tab, setTab] = useState<'settings' | 'stats'>('settings')
   const [draft, setDraft] = useState<Settings>({ ...settings })
@@ -58,6 +59,7 @@ export default function SettingsPanel({
           <div className="tabs">
             <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>设置</button>
             <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>学习统计</button>
+            {onOpenPack && <button onClick={onOpenPack}>📦 导入/导出</button>}
           </div>
 
           {tab === 'settings' ? (

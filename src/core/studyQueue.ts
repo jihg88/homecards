@@ -1,6 +1,6 @@
 // 记忆模式：按分区/共用池的每日上限统计与抽取学习队列
 import type { Card, DeckOption, Tree } from './model'
-import { todayStr } from './model'
+import { addDays, todayStr } from './model'
 import { shuffle } from './shuffle'
 import { dailyCountOf, effectiveLimits, effectiveOption, isDeckPaused, shareRoot, type DeckDefaults, type DeckStateFile } from '../storage/decks'
 
@@ -107,8 +107,16 @@ export function buildQueue(
   else if (mix === 'reviewFirst') body = [...review, ...fresh]
   else body = interleave(fresh, review)
 
+  /**
+   * 0.5.2：学习中不再整段前置。
+   * - 逾期超过 1 天的学习中卡是"欠账"，仍排最前先补；
+   * - 其余学习中的卡与新学/复习交错，避免两次学习间隔很短时把新学一直压在后面。
+   */
+  const staleBefore = addDays(today, -1)
+  const overdue = learning.filter((c) => c.sched.due < staleBefore)
+  const recent = learning.filter((c) => c.sched.due >= staleBefore)
   return {
-    queue: [...learning, ...body],
+    queue: [...overdue, ...interleave(recent, body)],
     optionFor: (c: Card) => (c.partition ? effectiveOption(state, tree, c.partition, shared) : (state.presets['opt-default'] ?? effectiveOption(state, tree, '', shared))) as DeckOption,
   }
 }

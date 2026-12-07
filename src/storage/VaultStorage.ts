@@ -43,6 +43,11 @@ export interface HomeCardsAPI {
   /** 手机端：唤起 Syncthing-Fork（用户点了才会跳，系统不允许后台拉起） */
   launchSyncthing?(): Promise<{ launched: boolean; packageName?: string }>
   isSyncthingInstalled?(): Promise<boolean>
+  /** 牌组包：调起系统文件选择器 / 保存对话框，返回原始字节（base64） */
+  pickImportFile?(): Promise<{ name: string; base64: string } | null>
+  saveExportFile?(o: { name: string; base64: string }): Promise<boolean>
+  /** 安卓端：列出 Download 目录里的可导入文件（系统文件选择器回调在部分 ROM 上不可靠） */
+  listDownloads?(): Promise<{ files: { name: string; path: string; size: number }[] }>
   /** 手机端：用系统浏览器打开链接 */
   openUrl?(url: string): Promise<void>
   /** 手机端：安装内置的 Syncthing-Fork（打包在 APK 里，不依赖外网） */

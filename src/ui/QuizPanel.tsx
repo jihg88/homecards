@@ -8,10 +8,15 @@ interface Props {
   onAnswer: (outcome: QuizOutcome) => void
   onReplay: () => void
   hasAudio: boolean
+  /** 中→英题面判定后才自动播英文（题面是中文，不该一出现就播） */
+  replayOnAnswer?: boolean
+  /** 常规记忆快测的角落小按钮；临时复习不用（那边已有过/掌握） */
+  onForget?: () => void
+  onMaster?: () => void
 }
 
 /** 限时快测：选完立即判定，短暂展示正确答案/例句后交给调用方评分翻页 */
-export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAudio }: Props) {
+export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAudio, replayOnAnswer, onForget, onMaster }: Props) {
   const [left, setLeft] = useState(seconds)
   const [picked, setPicked] = useState<number | null>(null)
   const [typed, setTyped] = useState('')
@@ -45,9 +50,11 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
     return () => window.clearInterval(t)
   }, [seconds, outcome])
 
-  // 判定后短暂停留，给一次"看正确答案"的机会
+  // 判定后短暂停留，给一次"看正确答案"的机会；
+  // 中→英题面刚才故意没播英文，这里补播一次（手动点喇叭仍随时可用）。
   useEffect(() => {
     if (!outcome) return
+    if (replayOnAnswer && question.kind === 'cn2en' && hasAudio) onReplay()
     const t = window.setTimeout(() => fire(outcome), 1200)
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -115,6 +122,12 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
         </div>
       )}
       {outcome && <button className="btn sm quiz-next" onClick={() => fire(outcome)}>继续 →</button>}
+      {!outcome && (onForget || onMaster) && (
+        <div className="quiz-corner-actions">
+          {onForget && <button className="quiz-mini" onClick={onForget} title="按遗忘处理，本轮再加一轮">遗忘 +1轮</button>}
+          {onMaster && <button className="quiz-mini" onClick={onMaster} title="直接毕业，进入复习，不再继续快测">掌握 →复习</button>}
+        </div>
+      )}
     </div>
   )
 }

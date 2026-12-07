@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AutoSwapSetting, Card, DeckOption, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
 import { resolveAudio, resolveHtml } from '../storage/vault'
 import { renderFace, shouldAutoSwap } from '../core/cardRender'
-import { makeQuestion, pickKind, useQuiz, type QuizOutcome } from '../core/quiz'
+import { makeQuestion, pickKind, pickNewKind, useQuiz, type QuizOutcome } from '../core/quiz'
 import type { QuizSetting } from '../core/model'
 import { useWordAudio } from './useWordAudio'
 import QuizPanel from './QuizPanel'
@@ -41,6 +41,7 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
   const [answered, setAnswered] = useState(0)
   const [graduated, setGraduated] = useState(0)
   const [looped, setLooped] = useState(0)
+  /** 新学快测固定 4 轮：题型按卡片当前学习步骤取（答错回退后自动回到英→中） */
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -50,7 +51,9 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
   // 这张卡此刻是否走快测：新学/学习中（含复习答错降级）是快测，毕业后的到期复习是闪卡
   const inReview = Boolean(card && card.sched.reps > 0 && card.sched.interval > 0)
   const isQuiz = Boolean(card && useQuiz(card, quiz, inReview))
-  const question = isQuiz && card ? makeQuestion(card, quizPool ?? [], pickKind(card, quiz)) : null
+  const question = isQuiz && card
+    ? makeQuestion(card, quizPool ?? [], inReview ? pickKind(card, quiz) : pickNewKind(card, quiz))
+    : null
   const quizSeconds = inReview ? (quiz?.reviewSeconds ?? 5) : (quiz?.newSeconds ?? 10)
 
   // 只预读当前这一张（下一张点评分时再读），避免复习一开始就把整个队列的音频/图片都读进内存
@@ -61,7 +64,10 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
 
   // 单词卡发音：正常显示英文面时自动播；交换后只在翻出英文（显示背面）时自动播
   // index 参与去重：同一张卡本轮再次出现时也要重新自动播放
-  const playAudio = useWordAudio(card, assetUrls, swapped, showBack, index)
+  // 快测「中→英」题面是中文：此时不当成"英文面已露出"，不自动播；
+  // QuizPanel 在判定后会补播一次。其他情况（含英→中/拼写）照旧。
+  const audioRevealed = question?.kind === 'cn2en' ? true : showBack
+  const playAudio = useWordAudio(card, assetUrls, swapped, audioRevealed, index)
 
   if (queue.length === 0) {
     return (
@@ -74,7 +80,7 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
 
   if (!card) {
     return (
-      <div className="review">
+      <div className="review review-finish">
         <div className="empty">
           <h2>本轮复习完成 🎉</h2>
           <p>
@@ -101,7 +107,7 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
    * 后一次整份覆盖前一次 —— 表现就是某几张卡点了评分却没记上进度。
    * 写完拿到新卡后：还在学习阶段（interval === 0）就追加到队尾，本轮再出现一次。
    */
-  const rate = async (rating: Rating) => {
+  const rate = async (rating: Rating, forceGraduate = false) => {
     if (saving) return
     setSaving(true)
     try {
@@ -109,7 +115,7 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
       // 毕业次数由方案的 learningSteps 长度决定；默认单词三步后毕业。
       const next = await onRate(card, rating, Boolean(question))
       if (next) {
-        if (next.sched.interval === 0) {
+        if (next.sched.interval === 0 && !forceGraduate) {
           setQueue((q) => [...q, next])
           setLooped((n) => n + 1)
         } else {
@@ -124,10 +130,20 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
     }
   }
 
-  const onQuizAnswer = useCallback((outcome: QuizOutcome) => {
+  // 注意：这里必须用普通函数，不能用 useCallback。
+  // 完成页在上面两个 return 处提前返回，若在 return 之后还有 hook，
+  // React 会报 "Rendered fewer hooks than expected" 把整棵树卸载 —— 表现就是学完白屏。
+  const onQuizAnswer = (outcome: QuizOutcome) => {
     void rate(outcome === 'correct' ? 'sure' : 'pass')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card, saving, rate])
+  }
+
+  /**
+   * 角落小按钮：
+   * - 遗忘：这次不算推进，也不倒退，本卡在本轮末尾再来一次（= 增加一轮快测）。
+   * - 掌握：直接毕业进复习，不再继续快测。
+   */
+  const onQuizForget = () => { void rate('uncertain') }
+  const onQuizMaster = () => { void rate('mastered', true) }
 
   return (
     <div className="review">
@@ -154,6 +170,9 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
             onAnswer={onQuizAnswer}
             onReplay={playAudio}
             hasAudio={Boolean(resolveAudio(card.transform?.audio, assetUrls))}
+            replayOnAnswer
+            onForget={onQuizForget}
+            onMaster={onQuizMaster}
           />
         </div>
       )}

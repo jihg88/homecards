@@ -37,6 +37,7 @@ import {
 } from './storage/decks'
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
 import WordImportPanel, { type WordRow, type ImportItem } from './ui/WordImportPanel'
+import PackDialog from './ui/PackDialog'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
 import {
   addUser, currentUser, listUsers, removeUser, renameUser, switchUser, bulkResetUserSched,
@@ -91,6 +92,7 @@ export default function App() {
   const [syncOpen, setSyncOpen] = useState(false)
   const [optionsNode, setOptionsNode] = useState<TreeNode | null>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [packOpen, setPackOpen] = useState(false)
   const [studyNode, setStudyNode] = useState<string | null>(null)
   const viewStack = useRef<View[]>([])
   const [contentEl, setContentEl] = useState<HTMLElement | null>(null)
@@ -121,8 +123,8 @@ export default function App() {
 
   // 打开弹窗时收起侧栏，避免手机上层级遮挡
   useEffect(() => {
-    if (filterOpen || userOpen || settingsOpen || detailCard || syncOpen) setSidebarOpen(false)
-  }, [filterOpen, userOpen, settingsOpen, detailCard, syncOpen])
+    if (filterOpen || userOpen || settingsOpen || detailCard || syncOpen || packOpen) setSidebarOpen(false)
+  }, [filterOpen, userOpen, settingsOpen, detailCard, syncOpen, packOpen])
 
   // 应用自定义字体大小
   useEffect(() => {
@@ -1493,11 +1495,28 @@ export default function App() {
           version={APP_VERSION}
           onOpenUsers={() => { setSettingsOpen(false); setUserOpen(true) }}
           onOpenSync={() => { setSettingsOpen(false); setSyncOpen(true) }}
+          onOpenPack={() => { setSettingsOpen(false); setPackOpen(true) }}
           onCopyPath={() => {
             void (async () => {
               try { await navigator.clipboard.writeText(vaultPath ?? ''); notify('已复制知识库路径') } catch { notify(vaultPath ?? '') }
             })()
           }}
+        />
+      )}
+      {packOpen && vaultPath && (
+        <PackDialog
+          tree={data.tree}
+          cards={data.cards}
+          noteTypes={data.noteTypes}
+          selectedNode={selectedNode}
+          storage={storage}
+          root={vaultPath}
+          userId={userId}
+          deviceId={deviceId}
+          deckState={deckState}
+          deckDefaults={deckDefaults}
+          onClose={() => setPackOpen(false)}
+          onImported={() => { void reload(vaultPath); notify('导入完成，知识库已刷新') }}
         />
       )}
       {detailCard && (

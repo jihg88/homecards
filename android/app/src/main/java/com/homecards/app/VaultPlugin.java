@@ -547,4 +547,123 @@ public class VaultPlugin extends Plugin {
     public void openFolder(PluginCall call) {
         call.resolve();
     }
+
+    // —— 牌组包导入/导出 ——
+
+    private static final int REQ_PICK_IMPORT = 9021;
+    private PluginCall pendingPick = null;
+
+    @PluginMethod
+    public void pickImportFile(PluginCall call) {
+        call.reject("安卓端请从「下载目录」列表选择文件");
+    }
+
+    /**
+     * 直接写到公共 Download 目录。
+     * 曾经试过 ACTION_CREATE_DOCUMENT，但系统保存对话框返回后插件回调没被转发，
+     * 前端一直卡在"正在打包"而文件是 0 字节；同步写盘最稳，路径也能在文件管理器里找到。
+     */
+    @PluginMethod
+    public void saveExportFile(PluginCall call) {
+        if (!check(call)) return;
+        String name = call.getString("name");
+        String base64 = call.getString("base64");
+        if (name == null || base64 == null) {
+            call.reject("缺少文件名或内容");
+            return;
+        }
+        try {
+            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (!dir.exists()) dir.mkdirs();
+            File f = new File(dir, name.replaceAll("[\\\\/:*?\"<>|]", "_"));
+            writeAtomic(f, Base64.decode(base64, Base64.NO_WRAP));
+            JSObject o = new JSObject();
+            o.put("ok", true);
+            o.put("path", f.getAbsolutePath());
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("保存牌组包失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 列出 Download 目录里的牌组包/表格，让用户在 App 内直接点选。
+     * 不用系统文件选择器：部分 ROM 上 ACTION_OPEN_DOCUMENT 的结果回不到插件，前端会一直等待。
+     */
+    @PluginMethod
+    public void listDownloads(PluginCall call) {
+        if (!check(call)) return;
+        JSArray arr = new JSArray();
+        try {
+            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File[] fs = dir.listFiles();
+            if (fs != null) {
+                java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                for (File f : fs) {
+                    String n = f.getName().toLowerCase();
+                    if (!(n.endsWith(".homecards") || n.endsWith(".zip") || n.endsWith(".csv") || n.endsWith(".json") || n.endsWith(".txt"))) continue;
+                    JSObject o = new JSObject();
+                    o.put("name", f.getName());
+                    o.put("path", f.getAbsolutePath());
+                    o.put("size", f.length());
+                    arr.put(o);
+                    if (arr.length() >= 100) break;
+                }
+            }
+            JSObject res = new JSObject();
+            res.put("files", arr);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("读取下载目录失败: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void handleOnActivityResult(int requestCode, int resultCode, Intent data) {
+        super.handleOnActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_IMPORT && pendingPick != null) {
+            PluginCall call = pendingPick;
+            pendingPick = null;
+            if (resultCode != android.app.Activity.RESULT_OK || data == null || data.getData() == null) {
+                call.resolve(new JSObject());
+                return;
+            }
+            try {
+                Uri uri = data.getData();
+                JSObject o = new JSObject();
+                o.put("name", displayName(uri));
+                o.put("base64", Base64.encodeToString(readUri(uri), Base64.NO_WRAP));
+                call.resolve(o);
+            } catch (Exception e) {
+                call.reject("读取文件失败: " + e.getMessage());
+            }
+            return;
+        }
+    }
+
+    private byte[] readUri(Uri uri) throws Exception {
+        try (InputStream in = getContext().getContentResolver().openInputStream(uri); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            if (in == null) throw new java.io.IOException("系统没有返回可读的文件流");
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    private String displayName(Uri uri) {
+        String n = null;
+        try (android.database.Cursor c = getContext().getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) n = c.getString(idx);
+            }
+        } catch (Exception ignored) {
+        }
+        if (n == null) {
+            String seg = uri.getLastPathSegment();
+            n = seg == null ? "deck.homecards" : seg.substring(Math.max(0, seg.lastIndexOf('/') + 1));
+        }
+        return n == null ? "deck.homecards" : n;
+    }
 }

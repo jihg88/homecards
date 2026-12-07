@@ -141,6 +141,28 @@ app.whenReady().then(() => {
     writeFileAtomic(p, Buffer.from(base64, 'base64'))
   })
 
+  ipcMain.handle('hc:pickImportFile', async () => {
+    const r = await dialog.showOpenDialog({
+      title: '选择要导入的牌组包 / CSV / JSON',
+      properties: ['openFile'],
+      filters: [{ name: '牌组与表格', extensions: ['homecards', 'zip', 'csv', 'json', 'txt'] }, { name: '全部文件', extensions: ['*'] }],
+    })
+    if (r.canceled || !r.filePaths.length) return null
+    const p = r.filePaths[0]
+    return { name: path.basename(p), base64: fs.readFileSync(p).toString('base64') }
+  })
+
+  ipcMain.handle('hc:saveExportFile', async (_event, o) => {
+    const r = await dialog.showSaveDialog({
+      title: '保存 HomeCards 牌组包',
+      defaultPath: o?.name || 'deck.homecards',
+      filters: [{ name: 'HomeCards 牌组包', extensions: ['homecards'] }],
+    })
+    if (r.canceled || !r.filePath) return false
+    fs.writeFileSync(r.filePath, Buffer.from(o.base64, 'base64'))
+    return true
+  })
+
   ipcMain.handle('hc:openFolder', async (_event, p) => {
     if (p && fs.existsSync(p)) await shell.openPath(p)
   })
