@@ -285,6 +285,20 @@ export async function setSharedDefault(storage: VaultStorage, root: string, node
   })
 }
 
+/**
+ * 批量写入知识库级方案与分区默认（导入牌组包时一次写完）。
+ * 与 makeSharedDefault 的区别：这里要还原包里很多个分区的绑定，逐个写会触发多次整份读改写。
+ */
+export async function applySharedDefaults(
+  storage: VaultStorage, root: string,
+  presets: Record<string, DeckOption>, defaults: Record<string, string>,
+): Promise<DeckDefaults> {
+  return mutateDeckDefaults(storage, root, (d) => {
+    for (const [id, p] of Object.entries(presets)) d.presets[id] = { ...p, id }
+    for (const [nodeId, pid] of Object.entries(defaults)) if (pid) d.defaults[nodeId] = pid
+  })
+}
+
 /** 分区当前绑定的方案（用户绑定优先，其次知识库分区默认） */
 function boundOption(state: DeckStateFile, nodeId: string, shared?: DeckDefaults): DeckOption | undefined {
   const uid = state.deckPreset[nodeId]
@@ -431,6 +445,31 @@ export async function setCardOverride(storage: VaultStorage, root: string, userI
   await mutate(storage, root, userId, (d) => {
     if (state === null) delete d.cardOverrides[cardId]
     else d.cardOverrides[cardId] = state
+  })
+}
+
+/**
+ * 导入牌组包时批量还原「当前用户」的配置：个人方案、分区绑定、额度覆盖、暂停状态。
+ * 一次读改写，避免几十个分区逐个写 decks.json（每写一次 Syncthing 都要重传）。
+ */
+export async function applyImportedDeckConfig(
+  storage: VaultStorage, root: string, userId: string,
+  cfg: {
+    presets?: Record<string, DeckOption>
+    deckPreset?: Record<string, string>
+    deckLimits?: Record<string, LimitsOverride>
+    pausedDecks?: string[]
+  },
+): Promise<void> {
+  await mutate(storage, root, userId, (d) => {
+    for (const [id, p] of Object.entries(cfg.presets ?? {})) d.presets[id] = { ...p, id }
+    for (const [nodeId, pid] of Object.entries(cfg.deckPreset ?? {})) if (pid) d.deckPreset[nodeId] = pid
+    for (const [nodeId, lim] of Object.entries(cfg.deckLimits ?? {})) {
+      if (lim.dailyNew !== undefined || lim.dailyReview !== undefined) d.deckLimits[nodeId] = { ...lim }
+    }
+    for (const nodeId of cfg.pausedDecks ?? []) {
+      if (!d.pausedDecks.includes(nodeId)) d.pausedDecks.push(nodeId)
+    }
   })
 }
 

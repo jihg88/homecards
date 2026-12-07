@@ -15,13 +15,15 @@ interface Props {
   onOpenSync?: () => void
   onOpenPack?: () => void
   onCopyPath?: () => void
+  /** 手动重新读取知识库（同步完成后若界面没刷新，用它） */
+  onReload?: () => void
   /** 当前 App 版本（显示在最下面，方便判断装的是哪一版） */
   version?: string
 }
 
 export default function SettingsPanel({
   settings, logs, cards, onSaveSettings, onClose,
-  userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onOpenPack, onCopyPath, version = '—',
+  userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onOpenPack, onCopyPath, onReload, version = '—',
 }: Props) {
   const [tab, setTab] = useState<'settings' | 'stats'>('settings')
   const [draft, setDraft] = useState<Settings>({ ...settings })
@@ -76,6 +78,7 @@ export default function SettingsPanel({
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   {onOpenUsers && <button className="btn sm" onClick={onOpenUsers}>切换用户</button>}
                   {onOpenSync && <button className="btn sm" onClick={onOpenSync}>同步设置</button>}
+                  {onReload && <button className="btn sm" onClick={onReload} title="重新读取知识库（同步后界面没更新时用）">🔄 重新加载</button>}
                   {onCopyPath && vaultPath && (
                     <button className="btn sm" onClick={onCopyPath}>复制路径</button>
                   )}

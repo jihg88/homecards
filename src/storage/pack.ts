@@ -7,7 +7,7 @@ import { plainText } from '../core/quiz'
 import { bytesOf, fromBase64, textOf, unzipFiles, zipFiles, type ZipFile } from '../core/zip'
 import { join, type VaultStorage } from './VaultStorage'
 import { assetPathsOf, saveTree } from './vault'
-import { makeSharedDefault, type DeckDefaults, type DeckStateFile } from './decks'
+import { makeSharedDefault, applySharedDefaults, applyImportedDeckConfig, sharedPresetId, type DeckDefaults, type DeckStateFile, type LimitsOverride } from './decks'
 import { saveUserCardState } from './users'
 
 export interface ExportOptions {
@@ -27,7 +27,20 @@ export interface PackManifest {
   nodeCount: number
   cardCount: number
   assetCount: number
+  /**
+   * 包来源。app = 本应用导出的自有牌组，导入时按分区还原「分区默认学习方案」；
+   * 缺省/旧包 = 外部牌组（CSV/Anki 风格），导入时整棵子树共用一个方案。
+   */
+  origin?: 'app' | 'external'
   include: Pick<ExportOptions, 'includeAssets' | 'includePresets' | 'includeProgress'>
+}
+
+/** 包里的「当前用户配置」（deck-options.json），导入时按新分区 id 还原 */
+export interface ImportedDeckConfig {
+  presets?: Record<string, DeckOption>
+  deckPreset?: Record<string, string>
+  deckLimits?: Record<string, LimitsOverride>
+  pausedDecks?: string[]
 }
 
 export interface PackData {
@@ -78,7 +91,7 @@ export async function buildPack(storage: VaultStorage, root: string, data: PackD
   const entries: ZipFile[] = []
 
   const manifest: PackManifest = {
-    format: 'homecards', version: 1, created: new Date().toISOString(),
+    format: 'homecards', version: 1, origin: 'app', created: new Date().toISOString(),
     roots: opts.rootIds, nodeCount: own.size, cardCount: cards.length, assetCount: 0,
     include: {
       includeAssets: opts.includeAssets,
@@ -109,18 +122,43 @@ export async function buildPack(storage: VaultStorage, root: string, data: PackD
   }
 
   if (opts.includePresets) {
-    entries.push({ name: 'deck-presets.json', data: bytesOf(JSON.stringify(data.deckDefaults, null, 2)) })
     const bound = new Set(own)
-    const usedPresetIds = new Set<string>()
-    for (const [nodeId, id] of Object.entries(data.deckState.deckPreset)) {
-      if (bound.has(nodeId) && id) usedPresetIds.add(id)
+    // 知识库级「分区默认」：只带这次导出的子树，避免把别人分区的配置也塞进包里
+    const sharedPresets: Record<string, DeckOption> = {}
+    const sharedDefaults: Record<string, string> = {}
+    for (const [nodeId, pid] of Object.entries(data.deckDefaults.defaults)) {
+      if (!bound.has(nodeId) || !pid) continue
+      sharedDefaults[nodeId] = pid
+      const p = data.deckDefaults.presets[pid]
+      if (p) sharedPresets[pid] = p
     }
-    const presets: Record<string, DeckOption> = {}
-    for (const id of usedPresetIds) {
-      const p = data.deckState.presets[id]
-      if (p) presets[id] = p
+    entries.push({
+      name: 'deck-presets.json',
+      data: bytesOf(JSON.stringify({ version: 1, presets: sharedPresets, defaults: sharedDefaults }, null, 2)),
+    })
+
+    // 当前用户在这个子树里的个人绑定与额度覆盖（优先级高于分区默认）
+    const userPresets: Record<string, DeckOption> = {}
+    const userDeckPreset: Record<string, string> = {}
+    for (const [nodeId, pid] of Object.entries(data.deckState.deckPreset)) {
+      if (!bound.has(nodeId) || !pid) continue
+      userDeckPreset[nodeId] = pid
+      const p = data.deckState.presets[pid]
+      if (p) userPresets[pid] = p
     }
-    entries.push({ name: 'deck-options.json', data: bytesOf(JSON.stringify({ presets, deckPreset: data.deckState.deckPreset }, null, 2)) })
+    const deckLimits: Record<string, LimitsOverride> = {}
+    for (const [nodeId, lim] of Object.entries(data.deckState.deckLimits)) {
+      if (bound.has(nodeId)) deckLimits[nodeId] = lim
+    }
+    entries.push({
+      name: 'deck-options.json',
+      data: bytesOf(JSON.stringify({
+        presets: userPresets,
+        deckPreset: userDeckPreset,
+        deckLimits,
+        pausedDecks: data.deckState.pausedDecks.filter((id) => bound.has(id)),
+      }, null, 2)),
+    })
   }
 
   if (opts.includeProgress) {
@@ -135,7 +173,7 @@ export async function buildPack(storage: VaultStorage, root: string, data: PackD
 // —— 解析 ——
 
 export type ParsedImport =
-  | { kind: 'pack'; manifest: PackManifest; tree: Tree; noteTypes?: NoteTypes; cards: Card[]; assets: Map<string, Uint8Array>; presets?: DeckDefaults; progress?: Record<string, { favorite: boolean; inReview: boolean; sched: Sched }> }
+  | { kind: 'pack'; manifest: PackManifest; tree: Tree; noteTypes?: NoteTypes; cards: Card[]; assets: Map<string, Uint8Array>; presets?: DeckDefaults; deckOptions?: ImportedDeckConfig; progress?: Record<string, { favorite: boolean; inReview: boolean; sched: Sched }> }
   | { kind: 'table'; headers: string[]; rows: Record<string, string>[] }
 
 function parseCsv(text: string): string[][] {
@@ -214,6 +252,7 @@ export function parseImported(_name: string, bytes: Uint8Array): ParsedImport {
     cards,
     assets: new Map([...files].filter(([n]) => n.startsWith('assets/')).map(([n, d]) => [n, d])),
     presets: files.has('deck-presets.json') ? JSON.parse(textOf(files.get('deck-presets.json'))) as DeckDefaults : undefined,
+    deckOptions: files.has('deck-options.json') ? JSON.parse(textOf(files.get('deck-options.json'))) as ImportedDeckConfig : undefined,
     progress: progressFile ? (JSON.parse(textOf(files.get(progressFile))) as { cards: Record<string, { favorite: boolean; inReview: boolean; sched: Sched }> }).cards : undefined,
   }
 }
@@ -249,7 +288,7 @@ function html(value: string): string {
 
 export async function applyImport(
   storage: VaultStorage, root: string, parsed: ParsedImport, opts: ImportOptions,
-  ctx: { tree: Tree; cards: Card[] },
+  ctx: { tree: Tree; cards: Card[]; deckDefaults?: DeckDefaults; deckState?: DeckStateFile },
 ): Promise<ImportResult> {
   const result: ImportResult = { added: 0, skipped: 0, overwritten: 0, assets: 0, nodes: 0, messages: [] }
   const existingIds = new Set(ctx.cards.map((c) => c.id))
@@ -359,14 +398,81 @@ export async function applyImport(
     }
   }
 
-  // 导入的整棵子树共用一个方案：限额落在池根，子分区不再各自算额度。
-  if (rootIds.length && newNodes.length) {
-    const source = parsed.presets
-    const base: DeckOption = { ...defaultDeckOption(), id: uid('import-opt'), shareChildren: true, name: `导入牌组（${new Date().toLocaleDateString('zh-CN')}）` }
-    const sample = source?.presets ? Object.values(source.presets)[0] : undefined
-    if (sample) Object.assign(base, sample, { id: base.id, name: base.name, shareChildren: true })
-    await makeSharedDefault(storage, root, idMap.get(rootIds[0])!, base)
-    result.messages.push('已为导入的牌组建立共用方案，每日上限在牌组根节点调整。')
+  /**
+   * 学习方案的处理（0.5.3 起区分包来源）：
+   * - app 自有牌组：分区本来就带「分区默认」，导入时按新节点 id 原样还原，不强行合并；
+   * - 外部牌组（CSV / Anki / 旧包）：沿用 Anki 语义，整棵子树共用一个方案，额度落在池根。
+   */
+  if (rootIds.length) {
+    const isAppPack = parsed.manifest.origin === 'app'
+    const samePreset = (a: DeckOption, b: DeckOption) =>
+      a.name === b.name
+      && JSON.stringify({ ...a, id: '', name: '' }) === JSON.stringify({ ...b, id: '', name: '' })
+
+    if (isAppPack && parsed.presets) {
+      const presetIdMap = new Map<string, string>()
+      const addPresets: Record<string, DeckOption> = {}
+      for (const [pid, opt] of Object.entries(parsed.presets.presets ?? {})) {
+        // 幂等：目标库里已有同名且参数一致的共享方案就复用，重复导入不会不断长出副本
+        const exist = Object.entries(ctx.deckDefaults?.presets ?? {}).find(([, p]) => samePreset(p, opt))
+        if (exist) { presetIdMap.set(pid, exist[0]); continue }
+        const target = sharedPresetId(uid('import-opt'))
+        addPresets[target] = { ...opt, id: target }
+        presetIdMap.set(pid, target)
+      }
+      const addDefaults: Record<string, string> = {}
+      for (const [nodeId, pid] of Object.entries(parsed.presets.defaults ?? {})) {
+        const mappedNode = idMap.get(nodeId)
+        const mappedPreset = presetIdMap.get(pid)
+        if (mappedNode && mappedPreset) addDefaults[mappedNode] = mappedPreset
+      }
+      if (Object.keys(addPresets).length || Object.keys(addDefaults).length) {
+        await applySharedDefaults(storage, root, addPresets, addDefaults)
+      }
+      if (Object.keys(addDefaults).length) {
+        result.messages.push(`已还原 ${Object.keys(addDefaults).length} 个分区的默认学习方案。`)
+      }
+
+      // 导出者在这个子树里的个人微调与额度覆盖，也按新节点 id 落到当前用户
+      if (parsed.deckOptions) {
+        const userPresetMap = new Map<string, string>()
+        const addUserPresets: Record<string, DeckOption> = {}
+        for (const [pid, opt] of Object.entries(parsed.deckOptions.presets ?? {})) {
+          const exist = Object.entries(ctx.deckState?.presets ?? {}).find(([, p]) => samePreset(p, opt))
+          if (exist) { userPresetMap.set(pid, exist[0]); continue }
+          const target = uid('imp-opt')
+          addUserPresets[target] = { ...opt, id: target }
+          userPresetMap.set(pid, target)
+        }
+        const userBind: Record<string, string> = {}
+        for (const [nodeId, pid] of Object.entries(parsed.deckOptions.deckPreset ?? {})) {
+          const mappedNode = idMap.get(nodeId)
+          // 绑定到内置方案（opt-*）时直接沿用；绑定共享默认的等价于"跟随分区默认"，跳过
+          const mappedPreset = userPresetMap.get(pid) ?? (pid.startsWith('opt-') ? pid : undefined)
+          if (mappedNode && mappedPreset) userBind[mappedNode] = mappedPreset
+        }
+        const userLimits: Record<string, LimitsOverride> = {}
+        for (const [nodeId, lim] of Object.entries(parsed.deckOptions.deckLimits ?? {})) {
+          const mappedNode = idMap.get(nodeId)
+          if (mappedNode) userLimits[mappedNode] = lim
+        }
+        const paused = (parsed.deckOptions.pausedDecks ?? [])
+          .map((id) => idMap.get(id))
+          .filter((id): id is string => Boolean(id))
+        if (Object.keys(addUserPresets).length || Object.keys(userBind).length || Object.keys(userLimits).length || paused.length) {
+          await applyImportedDeckConfig(storage, root, opts.userId, {
+            presets: addUserPresets, deckPreset: userBind, deckLimits: userLimits, pausedDecks: paused,
+          })
+        }
+      }
+    } else if (newNodes.length) {
+      const source = parsed.presets
+      const base: DeckOption = { ...defaultDeckOption(), id: uid('import-opt'), shareChildren: true, name: `导入牌组（${new Date().toLocaleDateString('zh-CN')}）` }
+      const sample = source?.presets ? Object.values(source.presets)[0] : undefined
+      if (sample) Object.assign(base, sample, { id: base.id, name: base.name, shareChildren: true })
+      await makeSharedDefault(storage, root, idMap.get(rootIds[0])!, base)
+      result.messages.push('已为导入的牌组建立共用方案，每日上限在牌组根节点调整。')
+    }
   }
 
   return result

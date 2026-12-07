@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Card, NoteTypes, Tree } from '../core/model'
-import { sortedNodes } from '../core/filter'
+import { cardsInBranch, descendantsOf, partitionRankMap } from '../core/filter'
 import type { VaultStorage } from '../storage/VaultStorage'
 import { listDownloadFiles, pickImportFile, readDownloadFile, saveExportFile, type DownloadFile } from '../storage/fileBridge'
 import { IS_ANDROID } from '../storage/androidBridge'
@@ -53,7 +53,12 @@ export default function PackDialog(props: Props) {
     if (el) el.scrollTop = el.scrollHeight
   }, [msg])
 
-  const nodes = useMemo(() => sortedNodes(tree), [tree])
+  // 分区列表按树的前序遍历（父在前、子紧随），与侧边栏一致；
+  // 0.5.2 用的是全局按名称排序，会出现「小学」排在它的子分区后面的怪顺序。
+  const nodes = useMemo(() => {
+    const rank = partitionRankMap(tree)
+    return [...tree.nodes].sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0))
+  }, [tree])
   const depthOf = (id: string) => {
     let d = 0, cur = nodes.find((n) => n.id === id)?.parent ?? null
     const guard = new Set<string>()
@@ -79,7 +84,11 @@ export default function PackDialog(props: Props) {
       })
       const name = `HomeCards牌组-${new Date().toISOString().slice(0, 10)}.homecards`
       await saveExportFile(name, bytes)
-      setMsg(`已导出 ${bytes.length.toLocaleString()} 字节 · ${cards.filter((c) => c.partition && roots.has(c.partition)).length} 张卡`)
+      // 张数按整棵子树算（含子分区）；只算直属会让「小学」显示 0 张，看着像空包
+      const included = new Set<string>()
+      for (const r of roots) for (const id of descendantsOf(tree, r)) included.add(id)
+      const count = cards.filter((c) => c.partition && included.has(c.partition)).length
+      setMsg(`已导出 ${bytes.length.toLocaleString()} 字节 · ${count} 张卡`)
     } catch (e) {
       setMsg(`导出失败：${e instanceof Error ? e.message : String(e)}`)
     } finally { setBusy(false) }
@@ -134,7 +143,7 @@ export default function PackDialog(props: Props) {
       const r: ImportResult = await applyImport(storage, root, picked.parsed, {
         targetParent: target, duplicate, includeAssets: impAssets, includeProgress: impProgress,
         map, cardType, deviceId, userId,
-      }, { tree, cards })
+      }, { tree, cards, deckDefaults, deckState })
       setMsg(`完成：新增 ${r.added} 张 · 覆盖 ${r.overwritten} 张 · 跳过 ${r.skipped} 张 · 分区 ${r.nodes} 个 · 媒体 ${r.assets} 个${r.messages.length ? `。${r.messages.join('')}` : ''}`)
       if (r.added || r.overwritten) window.setTimeout(onImported, 500)
     } catch (e) {
@@ -172,13 +181,13 @@ export default function PackDialog(props: Props) {
                     <input type="checkbox" checked={roots.has(n.id)} onChange={() => toggleRoot(n.id)} />
                     <span>{n.name}</span>
                     <div className="spacer" />
-                    <small>{cards.filter((c) => c.partition === n.id).length} 张</small>
+                    <small>{cardsInBranch(cards, tree, n.id).length} 张</small>
                   </label>
                 ))}
               </div>
               <div className="filter-rules" style={{ marginTop: 12 }}>
                 <label className="checkbox"><input type="checkbox" checked={incAssets} onChange={(e) => setIncAssets(e.target.checked)} /> 包含图片 / 音频</label>
-                <label className="checkbox"><input type="checkbox" checked={incPresets} onChange={(e) => setIncPresets(e.target.checked)} /> 包含学习方案</label>
+                <label className="checkbox"><input type="checkbox" checked={incPresets} onChange={(e) => setIncPresets(e.target.checked)} /> 包含学习方案 / 分区默认</label>
                 <label className="checkbox"><input type="checkbox" checked={incProgress} onChange={(e) => setIncProgress(e.target.checked)} /> 包含当前用户进度</label>
               </div>
             </>

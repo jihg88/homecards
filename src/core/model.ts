@@ -149,6 +149,18 @@ export const DEFAULT_AUTO_SWAP: AutoSwapSetting = {
   typeIds: ['word'],
 }
 
+/**
+ * 趣味化与打卡（0.5.3）。总开关关掉后：完成页不播庆祝动画、不显示连击，
+ * 界面回到简洁模式；打卡数据仍然记录（只影响展示，不影响统计）。
+ */
+export interface FunSetting {
+  enabled: boolean        // 趣味化总开关（家长可关）
+  dailyGoal: number       // 每日目标（张/天），0 = 不显示目标环
+  celebrate: boolean      // 完成一轮时播庆祝动画
+}
+
+export const DEFAULT_FUN: FunSetting = { enabled: true, dailyGoal: 20, celebrate: true }
+
 export interface Settings {
   version: number
   favoriteSyncsReview: boolean // 收藏时自动加入背诵牌组
@@ -159,6 +171,7 @@ export interface Settings {
   defaultView: 'browse' | 'memory'  // 默认主页：预览 / 记忆
   autoSwap: AutoSwapSetting    // 复习时自动交换正反
   quiz?: QuizSetting           // 单词类快测模式（限时选择题/拼写）
+  fun?: FunSetting             // 打卡与趣味化
 }
 
 /**
@@ -204,6 +217,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultView: 'browse',
   autoSwap: DEFAULT_AUTO_SWAP,
   quiz: DEFAULT_QUIZ,
+  fun: DEFAULT_FUN,
 }
 
 export interface ReviewLog {

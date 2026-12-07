@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { AutoSwapSetting, Card, DeckOption, Rating } from '../core/model'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { AutoSwapSetting, Card, DeckOption, FunSetting, Rating } from '../core/model'
 import { RATING_LABELS } from '../core/model'
 import { ratingHint } from '../core/scheduling'
 import { resolveAudio, resolveHtml } from '../storage/vault'
@@ -9,6 +9,7 @@ import type { QuizSetting } from '../core/model'
 import { useWordAudio } from './useWordAudio'
 import QuizPanel from './QuizPanel'
 import Lightbox from './Lightbox'
+import { GoalRing } from './ProgressPanel'
 
 interface Props {
   queue: Card[]
@@ -26,11 +27,25 @@ interface Props {
   /** 快测配置 + 干扰项候选池（同分区单词卡） */
   quiz?: QuizSetting
   quizPool?: Card[]
+  /** 打卡与趣味化（关掉后完成页回到简洁模式） */
+  fun?: FunSetting
+  /** 开始本轮之前，今天已经学过的不同卡片数（不含本轮） */
+  todayCards?: number
+  /** 当前连续打卡天数（不含本轮） */
+  streak?: number
+  /** 今天已经学过的卡片 id（不含本轮）：完成页的今日目标要和历史去重 */
+  todayCardIds?: string[]
 }
 
 const RATINGS: Rating[] = ['pass', 'uncertain', 'sure', 'mastered']
 
-export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAssets, onRate, onExit, onEdit, onOpenDetail, memoryMode, optionForCard, autoSwap, quiz, quizPool }: Props) {
+/** 完成页纸屑颜色：暖色为主，跟着主题走也不刺眼 */
+const CONFETTI = ['#f59e0b', '#ef4444', '#10b981', '#3b82f6', '#f97316', '#a855f7']
+
+export default function ReviewView({
+  queue: initialQueue, assetUrls, onNeedAssets, onRate, onExit, onEdit, onOpenDetail, memoryMode,
+  optionForCard, autoSwap, quiz, quizPool, fun, todayCards = 0, streak = 0, todayCardIds = [],
+}: Props) {
   /**
    * 会话队列是动态的：答完仍在学习阶段（interval === 0）的卡会被追加到队尾，
    * 在本轮里反复出现，直到「毕业」（间隔 ≥1 天，或按「简单」一步毕业）为止。
@@ -45,6 +60,10 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  /** 连击与本轮涉及的不同卡片（用于完成页的今日目标，不额外写存储） */
+  const [combo, setCombo] = useState(0)
+  const [maxCombo, setMaxCombo] = useState(0)
+  const seenIds = useRef<Set<string>>(new Set())
   const card = queue[index]
   const remaining = Math.max(0, queue.length - index)
 
@@ -79,14 +98,44 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
   }
 
   if (!card) {
+    // 完成页：本轮学过的不同卡片数从 seenIds 取（目标按"张"算，不含重复出现）
+    const roundCards = seenIds.current.size
+    // 同一批卡今天学第二遍时不能把今日目标翻倍：按卡片 id 合并去重
+    const todayTotal = new Set([...todayCardIds, ...seenIds.current]).size
+    const streakNow = streak + (todayCards > 0 ? 0 : 1)
+    const cheer = Boolean(fun?.enabled)
     return (
       <div className="review review-finish">
-        <div className="empty">
-          <h2>本轮复习完成 🎉</h2>
+        {cheer && fun?.celebrate && (
+          <div className="confetti" aria-hidden="true">
+            {Array.from({ length: 18 }).map((_, i) => (
+              <i
+                key={i}
+                style={{
+                  left: `${(i * 29) % 100}%`,
+                  animationDelay: `${(i % 9) * 0.12}s`,
+                  background: CONFETTI[i % CONFETTI.length],
+                }}
+              />
+            ))}
+          </div>
+        )}
+        <div className="finish-card">
+          <h2>{cheer ? '这一轮，稳稳拿下' : '本轮复习完成'}</h2>
           <p>
             共作答 {answered} 次，{graduated} 张卡片毕业
             {looped > 0 ? `（学习中的卡在本轮重复出现 ${looped} 次）` : ''}。
           </p>
+          {cheer && (
+            <div className="finish-stats">
+              <GoalRing value={todayTotal} goal={fun?.dailyGoal ?? 0} size={112} />
+              <div className="finish-kpis">
+                <div><b>{streakNow}</b><span>连续打卡 · 天</span></div>
+                {maxCombo >= 2 && <div><b>{maxCombo}</b><span>最长连对</span></div>}
+                <div><b>{roundCards}</b><span>本轮学过 · 张</span></div>
+              </div>
+            </div>
+          )}
           <button className="btn primary" onClick={onExit}>返回浏览</button>
         </div>
       </div>
@@ -110,6 +159,15 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
   const rate = async (rating: Rating, forceGraduate = false) => {
     if (saving) return
     setSaving(true)
+    if (card) seenIds.current.add(card.id)
+    // 连击只认「良好 / 简单」；快测答对走的也是 sure，答错走 pass
+    if (rating === 'sure' || rating === 'mastered') {
+      const hit = combo + 1
+      setCombo(hit)
+      setMaxCombo((m) => Math.max(m, hit))
+    } else {
+      setCombo(0)
+    }
     try {
       // 快测：答对=良好（推进一步学习步骤），答错=遗忘（回到第一步并累加 lapses）。
       // 毕业次数由方案的 learningSteps 长度决定；默认单词三步后毕业。
@@ -149,6 +207,7 @@ export default function ReviewView({ queue: initialQueue, assetUrls, onNeedAsset
     <div className="review">
       <div className="review-head">
         <span className="crumb">{question ? '⚡ 快测' : memoryMode ? '记忆模式' : '常规复习'}</span>
+        {fun?.enabled && combo >= 2 && <span className="combo-chip">⚡ 连对 {combo}</span>}
         <span className="substat">
           剩 {remaining} 张 · 已答 {answered} 次{looped > 0 ? ` · 再现 ${looped}` : ''}
         </span>

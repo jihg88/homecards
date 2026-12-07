@@ -148,3 +148,23 @@ export function sortedNodes(tree: Tree): Tree['nodes'] {
     a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || a.id.localeCompare(b.id),
   )
 }
+
+/**
+ * 分区在树中的前序位置（与侧边栏显示顺序完全一致）。
+ * 「全部卡片」的手动排序用它，而不是按分区名字典序 ——
+ * 否则 "01-三年级上" 这类带编号的分区会整体排到最前，看起来像乱序。
+ */
+export function partitionRankMap(tree: Tree): Map<string, number> {
+  const rank = new Map<string, number>()
+  const ordered = sortedNodes(tree)
+  let i = 0
+  const walk = (parent: string | null) => {
+    for (const n of ordered) {
+      if ((n.parent ?? null) !== parent) continue
+      rank.set(n.id, i++)
+      walk(n.id)
+    }
+  }
+  walk(null)
+  return rank
+}

@@ -1,6 +1,6 @@
 // vault 读写助手：初始化、加载、保存
 import type { Card, NoteTypes, ReviewLog, Settings, Tree } from '../core/model'
-import { DEFAULT_AUTO_SWAP, DEFAULT_QUIZ, DEFAULT_SETTINGS, defaultSched } from '../core/model'
+import { DEFAULT_AUTO_SWAP, DEFAULT_FUN, DEFAULT_QUIZ, DEFAULT_SETTINGS, defaultSched } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
 import {
   appendUserReview, dropUserCardState, loadUserReviewLogs, loadUserStates, migrateDefaultUser, saveUserCardState,
@@ -302,6 +302,7 @@ export async function loadSettings(storage: VaultStorage, root: string): Promise
       ...DEFAULT_SETTINGS,
       ...raw,
       quiz,
+      fun: { ...DEFAULT_FUN, ...(raw.fun ?? {}) },
       autoSwap: { ...DEFAULT_AUTO_SWAP, ...(raw.autoSwap ?? {}) },
     }
   } catch {

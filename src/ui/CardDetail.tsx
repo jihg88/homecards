@@ -86,6 +86,10 @@ export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFa
               ? '未学习 · 尚未进入记忆计划'
               : `复习 ${card.sched.reps} 次 · 遗忘 ${card.sched.lapses} 次 · 间隔 ${card.sched.interval} 天${lastLog ? ` · 上次 ${lastLog.at.slice(0, 10)}` : ''}${card.inReview ? '' : ' · 无需记忆（记录保留）'}`}
           </span>
+          <span className="hint" style={{ display: 'block', width: '100%', opacity: 0.75 }}>
+            最后修改：{card.updatedBy} · {new Date(card.updated).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+            {card.partition ? '' : ' · 未分区'}
+          </span>
           <div className="spacer" />
           <button className="btn" onClick={() => setShowBack(!showBack)}>{showBack ? '收起背面' : '显示背面'}</button>
           <button className="btn primary" onClick={() => onEdit(card)}>编辑</button>

@@ -50,6 +50,13 @@ function stripHtml(html: string): string {  const hit = stripCache.get(html)
   return out
 }
 
+/** 列表里的单行预览：纯图片卡没有文字，不能显示成「空白卡片」让人以为坏掉了 */
+function previewOf(html: string): string {
+  const text = stripHtml(html)
+  if (text) return text
+  return /<img\b/i.test(html) ? '［图片卡片］' : '（空白卡片）'
+}
+
 /** 内联 SVG 图标：部分手机 WebView 首次加载时 emoji 会显示为空白，改用矢量图更稳 */
 function StarIcon() {
   return (
@@ -109,7 +116,8 @@ export default function CardList({
   const q = search.trim().toLowerCase()
   const shownCards = useMemo(
     () => (q
-      ? cards.filter((c) => [c.front, c.back, c.remark, (c.tags ?? []).join(' ')].some((x) => stripHtml(x || '').toLowerCase().includes(q)))
+      ? cards.filter((c) => [c.front, c.back, c.remark, (c.tags ?? []).join(' ')].some((x) => stripHtml(x || '').toLowerCase().includes(q))
+        || (q.includes('图片') && /<img\b/i.test(c.front || '')))
       : cards),
     [cards, q],
   )
@@ -186,7 +194,7 @@ export default function CardList({
         />
         {onSortMode && (
           <select className="sort-select" value={sortMode} onChange={(e) => onSortMode(e.target.value as SortMode)} title="排序方式">
-            <option value="manual">手动排序（本层可拖动）</option>
+            <option value="manual">手动排序（按分区顺序）</option>
             <option value="nameAll">全部按首字母</option>
             <option value="createdAll">全部按创建时间</option>
             <option value="nameLevel">本层按首字母</option>
@@ -263,7 +271,7 @@ export default function CardList({
                 <div className="card-body">
                   {thumb && <img className="card-thumb" src={thumb} alt="" loading="lazy" decoding="async" />}
                   <div className="card-main">
-                    <div className="card-preview">{stripHtml(card.front) || '（空白卡片）'}</div>
+                    <div className="card-preview">{previewOf(card.front)}</div>
                     <div className="card-meta">
                       <span>{partitionChain(tree, card.partition).join(' / ') || '未分区'}</span>
                       <span>{card.type}</span>

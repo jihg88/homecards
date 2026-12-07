@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Card, DeckOption, QuickMode, Rating, ReviewLog, Settings, TreeNode } from './core/model'
+import type { Card, DeckOption, FunSetting, QuickMode, Rating, ReviewLog, Settings, TreeNode } from './core/model'
 import { addDays, defaultSched, makeCard, todayStr, uid } from './core/model'
-import { cardsInBranch, cardsInScope, descendantsOf } from './core/filter'
+import { cardsInBranch, cardsInScope, descendantsOf, partitionRankMap } from './core/filter'
+import { dailyStats, localDateOf, streakInfo } from './core/progress'
 import { buildQueue } from './core/studyQueue'
 import { applyRating } from './core/scheduling'
 import { getStorage, join } from './storage/VaultStorage'
@@ -38,6 +39,7 @@ import {
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
 import WordImportPanel, { type WordRow, type ImportItem } from './ui/WordImportPanel'
 import PackDialog from './ui/PackDialog'
+import ProgressPanel from './ui/ProgressPanel'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
 import {
   addUser, currentUser, listUsers, removeUser, renameUser, switchUser, bulkResetUserSched,
@@ -93,6 +95,7 @@ export default function App() {
   const [optionsNode, setOptionsNode] = useState<TreeNode | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [packOpen, setPackOpen] = useState(false)
+  const [progressOpen, setProgressOpen] = useState(false)
   const [studyNode, setStudyNode] = useState<string | null>(null)
   const viewStack = useRef<View[]>([])
   const [contentEl, setContentEl] = useState<HTMLElement | null>(null)
@@ -158,9 +161,12 @@ export default function App() {
     window.setTimeout(() => setToast(''), 2600)
   }, [])
 
+  /** 最近一次整库加载的时间/卡片数：回前台时据此决定要不要静默刷新 */
+  const lastReloadRef = useRef(Date.now())
+  const lastCountRef = useRef(0)
+
   const reload = useCallback(async (root: string, uidToUse = userId): Promise<VaultData> => {
-    const d = await loadVault(storage, root, uidToUse)
-    // 不再整库加载资源：7000 张单词卡 / 500 张题图时，全量 base64 一次能把手机内存打满。
+    const d = await loadVault(storage, root, uidToUse)    // 不再整库加载资源：7000 张单词卡 / 500 张题图时，全量 base64 一次能把手机内存打满。
     // 现在只按"屏幕上看得到的那几张"按需加载（见 ensureAssets），已加载的保留不重复读。
     const [reviewLogs, ds, shared] = await Promise.all([
       loadReviewLogs(storage, root, uidToUse),
@@ -173,12 +179,44 @@ export default function App() {
     const resolved = resolveReviewIds(parts, ds, d.tree)
     const cards = d.cards.map((c) => ({ ...c, inReview: resolved.has(c.id) }))
     setData({ ...d, cards })
+    // 详情页开着时跟着刷新，避免刚同步来的分区归属在弹窗里还是旧值
+    setDetailCard((prev) => (prev ? cards.find((c) => c.id === prev.id) ?? prev : prev))
     setDeckState(ds)
     setDeckDefaults(shared)
     setLogs(reviewLogs)
     setUsers(await listUsers(storage, root))
+    lastReloadRef.current = Date.now()
+    lastCountRef.current = cards.length
     return { ...d, cards }
   }, [storage, userId])
+
+  /**
+   * 回到前台时静默刷新（0.5.3）。
+   * 背景：Syncthing 把另一台手机的改动同步过来后，App 内存里还是打开时那一版 ——
+   * 表现就是"两端都显示已同步，但这边卡片还是未分区/少了一张"。
+   * 复习与编辑中不刷新（会打断当前队列）；15 秒内不重复读，避免频繁切窗时反复扫全库。
+   */
+  const viewRef = useRef<View>(view)
+  useEffect(() => { viewRef.current = view }, [view])
+  useEffect(() => {
+    if (!vaultPath) return
+    const onWake = () => {
+      if (document.visibilityState !== 'visible') return
+      const v = viewRef.current
+      if (v === 'review' || v === 'quick' || v === 'editor' || v === 'mobile') return
+      if (Date.now() - lastReloadRef.current < 15000) return
+      const before = lastCountRef.current
+      void reload(vaultPath)
+        .then((d) => { if (d.cards.length !== before) notify(`已载入最新数据 · ${d.cards.length} 张卡`) })
+        .catch(() => { /* 读取出错就保持当前界面，交给用户手动刷新 */ })
+    }
+    document.addEventListener('visibilitychange', onWake)
+    window.addEventListener('focus', onWake)
+    return () => {
+      document.removeEventListener('visibilitychange', onWake)
+      window.removeEventListener('focus', onWake)
+    }
+  }, [vaultPath, reload, notify])
 
   // 资源按需加载：卡片列表/复习页只会把"当前画得出来"的卡交给 ensureAssets
   const assetUrlsRef = useRef<Record<string, string>>({})
@@ -384,15 +422,19 @@ export default function App() {
 
   const hasActiveFilter = Boolean(filterScope || filterCardIds || filterTags || filterFavoriteOnly || filterReviewOnly)
 
-  /** 预览列表排序：手动（分区内 order）/ 首字母 / 创建时间，支持"全部"与"仅本层" */
+  /** 预览列表排序：手动（分区树顺序 + 分区内 order）/ 首字母 / 创建时间 */
+  const partitionRank = useMemo(() => partitionRankMap(data?.tree ?? { version: 1, nodes: [] }), [data?.tree])
+
   const sortedVisible = useMemo(() => {
     const plain = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-    const nameOf = (pid: string | null) => (pid ? data?.tree.nodes.find((n) => n.id === pid)?.name ?? '' : '')
     const byName = (a: Card, b: Card) => plain(a.front).localeCompare(plain(b.front), 'zh-CN', { numeric: true })
     const byCreated = (a: Card, b: Card) => (a.created ?? a.updated).localeCompare(b.created ?? b.updated)
     const byManual = (a: Card, b: Card) => {
-      const pa = nameOf(a.partition), pb = nameOf(b.partition)
-      if (pa !== pb) return pa.localeCompare(pb, 'zh-CN', { numeric: true })
+      // 未分区置顶（待整理的卡先露出来），其余按分区在树中的显示顺序；
+      // 同一分区内才用手动 order，order 相同按创建时间。
+      const ra = a.partition ? partitionRank.get(a.partition) ?? Number.MAX_SAFE_INTEGER : -1
+      const rb = b.partition ? partitionRank.get(b.partition) ?? Number.MAX_SAFE_INTEGER : -1
+      if (ra !== rb) return ra - rb
       const oa = a.order ?? Number.MAX_SAFE_INTEGER, ob = b.order ?? Number.MAX_SAFE_INTEGER
       if (oa !== ob) return oa - ob
       return (a.created ?? a.updated).localeCompare(b.created ?? b.updated)
@@ -405,7 +447,7 @@ export default function App() {
     const direct = list.filter((c) => c.partition === selectedNode).sort(cmp)
     const others = list.filter((c) => c.partition !== selectedNode).sort(byManual)
     return [...direct, ...others]
-  }, [visibleCards, cardSort, selectedNode, data])
+  }, [visibleCards, cardSort, selectedNode, data, partitionRank])
 
   const doSelectNode = (id: string | null) => {
     setSelectedNode(id)
@@ -1125,6 +1167,24 @@ export default function App() {
     notify(`已重置 ${cards.length} 张卡片的学习进度`)
   }
 
+  /** 打卡摘要：今日已学张数 + 当前连续天数（复习页完成页用） */
+  const progress = useMemo(() => {
+    const today = todayStr()
+    const s = streakInfo(dailyStats(logs), today)
+    const ids = [...new Set(logs.filter((l) => localDateOf(l.at) === today).map((l) => l.card))]
+    return { todayCards: s.todayCards, streak: s.current, todayIds: ids }
+  }, [logs])
+
+  /** 趣味化设置改一下立刻生效，不整库重读（手机上一轮 reload 要几秒） */
+  const saveFunNow = async (fun: FunSetting) => {
+    if (!vaultPath || !data) return
+    const next = { ...data.settings, fun }
+    setData({ ...data, settings: next })
+    try {
+      await saveSettings(storage, vaultPath, next)
+    } catch { /* 写失败不打断界面，下次保存设置时会重写 */ }
+  }
+
   const saveSettingsNow = async (s: Settings) => {
     if (!vaultPath) return
     await saveSettings(storage, vaultPath, s)
@@ -1263,6 +1323,7 @@ export default function App() {
         )}
         <div className="spacer" />
         <div className="topbar-secondary">
+          <button className="btn sm" title="学习足迹：打卡日历、目标与徽章" onClick={() => setProgressOpen(true)}>🏅 足迹</button>
           <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置</button>
           <button className="btn sm desktop-only" onClick={() => setUserOpen(true)}>
             👤 {users.find((u) => u.id === userId)?.name ?? '用户'}
@@ -1399,6 +1460,10 @@ export default function App() {
               autoSwap={data.settings.autoSwap}
               quiz={data.settings.quiz}
               quizPool={quizPool}
+              fun={data.settings.fun}
+              todayCards={progress.todayCards}
+              streak={progress.streak}
+              todayCardIds={progress.todayIds}
             />
           )}
           {view === 'quick' && (
@@ -1496,6 +1561,9 @@ export default function App() {
           onOpenUsers={() => { setSettingsOpen(false); setUserOpen(true) }}
           onOpenSync={() => { setSettingsOpen(false); setSyncOpen(true) }}
           onOpenPack={() => { setSettingsOpen(false); setPackOpen(true) }}
+          onReload={() => {
+            void reload(vaultPath).then(() => notify('知识库已重新加载'))
+          }}
           onCopyPath={() => {
             void (async () => {
               try { await navigator.clipboard.writeText(vaultPath ?? ''); notify('已复制知识库路径') } catch { notify(vaultPath ?? '') }
@@ -1517,6 +1585,15 @@ export default function App() {
           deckDefaults={deckDefaults}
           onClose={() => setPackOpen(false)}
           onImported={() => { void reload(vaultPath); notify('导入完成，知识库已刷新') }}
+        />
+      )}
+      {progressOpen && (
+        <ProgressPanel
+          logs={logs}
+          cards={data.cards}
+          fun={data.settings.fun ?? { enabled: true, dailyGoal: 20, celebrate: true }}
+          onChangeFun={(f) => { void saveFunNow(f) }}
+          onClose={() => setProgressOpen(false)}
         />
       )}
       {detailCard && (
