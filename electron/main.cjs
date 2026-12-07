@@ -216,6 +216,15 @@ app.whenReady().then(() => {
   ipcMain.handle('hc:syncthingEnsure', async () => syncthing.ensure(loadConfig()))
   ipcMain.handle('hc:syncthingInfo', async () => syncthing.info(loadConfig()))
 
+  // 开机自启：开机后 App 自己起来，同步服务就会跟着被拉起 ——
+  // 以前只有 Syncthing 自己那份自启（装成服务才有），用户重启电脑后常常忘了开 App，
+  // 另一边就一直同步不到。装机版/绿色版都走同一个 loginItem。
+  ipcMain.handle('hc:getAutoStart', () => app.getLoginItemSettings().openAtLogin)
+  ipcMain.handle('hc:setAutoStart', (_event, flag) => {
+    app.setLoginItemSettings({ openAtLogin: Boolean(flag) })
+    return app.getLoginItemSettings().openAtLogin
+  })
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

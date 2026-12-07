@@ -34,6 +34,9 @@ export interface HomeCardsAPI {
   openFolder(path: string): Promise<void>
   httpJson?(url: string): Promise<string>
   httpBinary?(url: string): Promise<string>
+  /** 电脑端：开机自启（App 起来会顺带拉起 Syncthing） */
+  getAutoStart?(): Promise<boolean>
+  setAutoStart?(flag: boolean): Promise<boolean>
   /** 电脑端：确保本机 Syncthing 在跑（App 启动时主进程已自动调用） */
   syncthingEnsure?(): Promise<{ running: boolean; owned: boolean; home?: string; exe?: string; message: string }>
   syncthingInfo?(): Promise<{

@@ -20,4 +20,6 @@ contextBridge.exposeInMainWorld('homeCardsAPI', {
   httpBinary: (url) => ipcRenderer.invoke('hc:httpBinary', url),
   syncthingEnsure: () => ipcRenderer.invoke('hc:syncthingEnsure'),
   syncthingInfo: () => ipcRenderer.invoke('hc:syncthingInfo'),
+  getAutoStart: () => ipcRenderer.invoke('hc:getAutoStart'),
+  setAutoStart: (flag) => ipcRenderer.invoke('hc:setAutoStart', flag),
 })

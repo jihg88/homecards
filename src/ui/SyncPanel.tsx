@@ -25,6 +25,9 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
   const [serviceUp, setServiceUp] = useState<boolean | null>(null)
   const [installed, setInstalled] = useState<boolean | null>(null)
   const [pairOpen, setPairOpen] = useState(false)
+  /** 电脑端：开机自启状态 + 当前同步服务是谁拉起来的 */
+  const [autoStart, setAutoStart] = useState<boolean | null>(null)
+  const [owner, setOwner] = useState<{ running: boolean; owned: boolean } | null>(null)
   // 防呆：设备 ID 是 8 段 Base32（形如 XXXXXXX-XXXXXXX-...），API Key 是随机字符串
   const looksLikeDeviceId = /^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$/i.test(cfg.apiKey.replace(/\s/g, ''))
 
@@ -80,6 +83,40 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
 
   // 设置即改即存，省掉一个「保存设置」按钮（手机上底部按钮太多会挤成两行）
   useEffect(() => { saveSyncConfig(cfg) }, [cfg])
+
+  // 电脑端：读一次开机自启与同步服务的归属（用户常忘的就是"重启后没人拉起它"）
+  useEffect(() => {
+    if (IS_ANDROID) return
+    let alive = true
+    ;(async () => {
+      const api = window.homeCardsAPI
+      try {
+        if (api?.getAutoStart) {
+          const v = await api.getAutoStart()
+          if (alive) setAutoStart(Boolean(v))
+        }
+        if (api?.syncthingInfo) {
+          const info = await api.syncthingInfo()
+          if (alive) setOwner({ running: Boolean(info.running), owned: Boolean(info.owned) })
+        }
+      } catch { /* 读不到就不显示这一块状态 */ }
+    })()
+    return () => { alive = false }
+  }, [])
+
+  const toggleAutoStart = async () => {
+    const api = window.homeCardsAPI
+    if (!api?.setAutoStart) { setMsg('当前版本不支持设置开机自启'); return }
+    try {
+      const next = await api.setAutoStart(!autoStart)
+      setAutoStart(Boolean(next))
+      setMsg(next
+        ? '已设为开机自启：以后开机 App 会自己起来，同步服务跟着跑，不必手动点开'
+        : '已取消开机自启：开机后需要你自己打开 App（或让 Syncthing 自己那份服务启动）')
+    } catch (e) {
+      setMsg(`设置失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
 
   // 手机上先问清楚：Syncthing-Fork 到底装没装，提示语差别很大
   useEffect(() => {
@@ -312,6 +349,40 @@ export default function SyncPanel({ onClose, onSynced }: Props) {
             </div>
             <p className="hint">首次配对后 Syncthing 会自动后台同步；App 里的按钮只是手动触发和看进度。<b>设备数量没有限制</b>——自己的手机、电脑、孩子手机，以后再加 NAS 或更多安卓设备都可以，每台都用同一套「加设备 ID + 共享文件夹」流程即可。跨 WiFi / 跨互联网也能同步（走中继时速度会慢些）。</p>
           </div>
+          <div className="field-label" style={{ marginTop: 18 }}>让同步自己跑起来（自启与后台）</div>
+          {IS_ANDROID ? (
+            <ul className="hint" style={{ margin: '0 0 10px 18px', lineHeight: 1.9 }}>
+              <li>Syncthing-Fork → ☰ → 设置 → 运行条件：打开「开机启动」和「保持后台运行」（有的版本叫「始终在后台运行」）。</li>
+              <li>系统设置 → 应用 → Syncthing-Fork → 电池：改成「无限制」；再到各家的「自启动管理 / 权限管理」里允许它自启
+                （vivo、OPPO、小米、华为都要单独开一次，否则熄屏一会儿就被清掉）。</li>
+              <li>最近任务列表里给 Syncthing-Fork 加锁，别让「一键清理」顺手清掉。</li>
+              <li>被清掉也不怕：在 App 里下拉同步会自动把它唤起（系统不允许 App 在后台直接起服务，只能唤起）。</li>
+            </ul>
+          ) : (
+            <div className="settings-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(autoStart)}
+                    disabled={autoStart === null}
+                    onChange={() => void toggleAutoStart()}
+                  />
+                  开机自动启动 HomeCards（顺带拉起本机 Syncthing）
+                </label>
+                <div className="desc">
+                  开机后不用手动点开 App，同步就会自己开始跑。当前同步服务：
+                  {owner == null
+                    ? '检测中…'
+                    : owner.owned
+                      ? '由本 App 启动（关掉 App 时会把这次启动的实例一起收好）'
+                      : owner.running
+                        ? '外部已有实例在跑（可能是系统服务或你自己开的，App 不会去关它）'
+                        : '没在运行'}
+                </div>
+              </div>
+            </div>
+          )}
           {msg && <p className="hint" style={{ color: 'var(--primary)' }}>{msg}</p>}
         </div>
         <div className="modal-foot">

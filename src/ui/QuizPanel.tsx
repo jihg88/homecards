@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { QuizQuestion, QuizOutcome } from '../core/quiz'
 import { plainText, spellCorrect } from '../core/quiz'
+import { useHotkeys } from './useHotkeys'
 
 interface Props {
   question: QuizQuestion
@@ -73,6 +74,17 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
 
   const kindLabel = question.kind === 'spell' ? '拼写' : question.kind === 'en2cn' ? '英 → 中' : '中 → 英'
   const urgent = !outcome && seconds > 0 && left <= 3
+
+  // 桌面端：A~D 选答案，判定后 Enter 继续。
+  // 拼写题的输入框里不响应（否则打字母就跳题），判定后按 Enter 仍可继续。
+  useHotkeys([
+    ...(outcome
+      ? [{ key: 'enter', inInput: true, run: () => fire(outcome) }]
+      : question.kind === 'spell' ? [] : ['a', 'b', 'c', 'd'].map((k, i) => ({
+        key: k,
+        run: () => { if ((question.choices ?? []).length > i) choose(i) },
+      }))),
+  ])
 
   return (
     <div className={`quiz-panel ${outcome ?? ''}`}>

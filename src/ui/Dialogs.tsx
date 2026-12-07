@@ -63,6 +63,14 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
+    // 标记「有模态确认框开着」：全局快捷键据此让位，避免 Esc 连背后的面板一起关掉
+    const open = Boolean(confirmReq || promptReq || actionReq)
+    if (open) document.body.dataset.hcDialog = '1'
+    else delete document.body.dataset.hcDialog
+    return () => { delete document.body.dataset.hcDialog }
+  }, [confirmReq, promptReq, actionReq])
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (confirmReq) {
         if (e.key === 'Escape') answerConfirm(false)

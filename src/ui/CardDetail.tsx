@@ -3,6 +3,7 @@ import type { Card, NoteType, ReviewLog } from '../core/model'
 import { resolveAudio, resolveHtml } from '../storage/vault'
 import { renderFace } from '../core/cardRender'
 import Lightbox from './Lightbox'
+import type { DeviceInfo } from '../storage/devices'
 
 interface Props {
   card: Card
@@ -14,11 +15,13 @@ interface Props {
   onForget: (card: Card) => void
   onReschedule: (card: Card, days: number) => void
   memoryMode?: boolean
+  /** 设备名录：把 updatedBy（稳定 id）翻成人看得懂的名字 */
+  devices?: Record<string, DeviceInfo>
   onEdit: (card: Card) => void
   onClose: () => void
 }
 
-export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFavorite, onToggleReview, onForget, onReschedule, memoryMode, onEdit, onClose }: Props) {
+export default function CardDetail({ card, noteType, assetUrls, logs, devices, onToggleFavorite, onToggleReview, onForget, onReschedule, memoryMode, onEdit, onClose }: Props) {
   const [showBack, setShowBack] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
   const fields = noteType?.fields ?? ['front', 'back', 'remark']
@@ -87,7 +90,7 @@ export default function CardDetail({ card, noteType, assetUrls, logs, onToggleFa
               : `复习 ${card.sched.reps} 次 · 遗忘 ${card.sched.lapses} 次 · 间隔 ${card.sched.interval} 天${lastLog ? ` · 上次 ${lastLog.at.slice(0, 10)}` : ''}${card.inReview ? '' : ' · 无需记忆（记录保留）'}`}
           </span>
           <span className="hint" style={{ display: 'block', width: '100%', opacity: 0.75 }}>
-            最后修改：{card.updatedBy} · {new Date(card.updated).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+            最后修改：{devices?.[card.updatedBy]?.label ?? card.updatedBy} · {new Date(card.updated).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
             {card.partition ? '' : ' · 未分区'}
           </span>
           <div className="spacer" />

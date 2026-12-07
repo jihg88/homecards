@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { Card, ReviewLog, Settings } from '../core/model'
 import { DEFAULT_QUIZ, RATING_LABELS, todayStr } from '../core/model'
+import type { DeviceInfo } from '../storage/devices'
 
 interface Props {
   settings: Settings
@@ -19,14 +20,22 @@ interface Props {
   onReload?: () => void
   /** 当前 App 版本（显示在最下面，方便判断装的是哪一版） */
   version?: string
+  /** 本机设备 id / 显示名 / 已登记的设备（用于「最后修改」显示成 neo7 这种名字） */
+  deviceId?: string
+  deviceLabel?: string
+  devices?: Record<string, DeviceInfo>
+  onRenameDevice?: (label: string) => void
 }
 
 export default function SettingsPanel({
   settings, logs, cards, onSaveSettings, onClose,
   userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onOpenPack, onCopyPath, onReload, version = '—',
+  deviceId, deviceLabel, devices, onRenameDevice,
 }: Props) {
   const [tab, setTab] = useState<'settings' | 'stats'>('settings')
   const [draft, setDraft] = useState<Settings>({ ...settings })
+  const [labelDraft, setLabelDraft] = useState(deviceLabel ?? '')
+  const others = Object.values(devices ?? {}).filter((d) => d.id !== deviceId)
 
   const stats = useMemo(() => {
     const today = todayStr()
@@ -84,10 +93,49 @@ export default function SettingsPanel({
                   )}
                 </div>
               </div>
+              <div className="settings-row">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="desc" style={{ marginBottom: 2 }}>本机设备名</div>
+                  <div className="desc" style={{ marginBottom: 8 }}>
+                    卡片详情里的「最后修改」显示的就是这个名字。改名只影响显示，不影响同步文件名 ——
+                    把两台手机分别叫 neo7 / z9t，才分得清是谁改的。
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input
+                      value={labelDraft}
+                      onChange={(e) => setLabelDraft(e.target.value)}
+                      placeholder="例如 neo7"
+                      style={{ padding: 6, width: 160 }}
+                    />
+                    {onRenameDevice && (
+                      <button className="btn sm" disabled={!labelDraft.trim() || labelDraft.trim() === deviceLabel}
+                        onClick={() => onRenameDevice(labelDraft)}>改名</button>
+                    )}
+                    <span className="desc">设备 id：{deviceId ?? '—'}</span>
+                  </div>
+                  {others.length > 0 && (
+                    <div className="desc" style={{ marginTop: 8 }}>
+                      已登记的其他设备：{others.map((d) => `${d.label}（${d.platform === 'android' ? '手机' : '电脑'}）`).join('、')}
+                    </div>
+                  )}
+                </div>
+              </div>
               {isAndroid && (
                 <p className="hint" style={{ marginTop: 0 }}>
                   手机端知识库固定为 <code>/storage/emulated/0/HomeCards/vault</code>，Syncthing-Fork 里把共享文件夹路径填成这一串即可。页面顶部下拉也能触发同步。
                 </p>
+              )}
+              {!isAndroid && (
+                <>
+                  <div className="field-label">键盘快捷键</div>
+                  <div className="settings-row">
+                    <div className="desc" style={{ lineHeight: 1.9 }}>
+                      浏览：<b>Ctrl+N</b> 新建卡片 · <b>Ctrl+K</b> 搜索 · <b>Esc</b> 关闭当前面板<br />
+                      复习：<b>空格</b> 显示背面 · <b>1/2/3/4</b> 遗忘/模糊/良好/简单 · <b>A</b> 发音 · <b>E</b> 编辑 · <b>Esc</b> 结束<br />
+                      快测：<b>A~D</b> 选答案 · <b>Enter</b> 继续下一题
+                    </div>
+                  </div>
+                </>
               )}
               <div className="field-label">学习与记忆</div>
               <div className="settings-row">

@@ -188,7 +188,8 @@ export default function CardList({
         <div className="spacer" />
         <input
           className="card-search"
-          placeholder="搜索卡片（正文/答案/标签）…"
+          data-hc-search
+          placeholder="搜索卡片（正文/答案/标签）… Ctrl+K"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />

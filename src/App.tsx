@@ -36,6 +36,8 @@ import {
   makeSharedDefault, setSharedDefault, setDeckLimits, setTodayLimits, bumpDaily, shareRoot,
   clearDailyCounts, clearCardOverrides,
 } from './storage/decks'
+import { defaultDeviceLabel, loadDevices, registerDevice, renameDevice, type DeviceInfo } from './storage/devices'
+import { useHotkeys } from './ui/useHotkeys'
 import DeckOptionsPanel from './ui/DeckOptionsPanel'
 import WordImportPanel, { type WordRow, type ImportItem } from './ui/WordImportPanel'
 import PackDialog from './ui/PackDialog'
@@ -147,14 +149,23 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, [goBack])
 
+  /**
+   * 设备 id：稳定不变（复习日志、个人流水、今日计数都按它分文件）。
+   * 0.5.4 起前缀区分平台（PH-/PC-/WB-），之前的老库沿用已存的 id，不迁移文件名。
+   */
   const deviceId = useMemo(() => {
-    let id = localStorage.getItem('hc:deviceId')
-    if (!id) {
-      id = `PC-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
-      localStorage.setItem('hc:deviceId', id)
-    }
+    const stored = localStorage.getItem('hc:deviceId')
+    if (stored) return stored
+    const platform = IS_ANDROID ? 'android' : storage.kind === 'browser' ? 'browser' : 'pc'
+    const id = `${platform === 'android' ? 'PH' : platform === 'browser' ? 'WB' : 'PC'}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+    localStorage.setItem('hc:deviceId', id)
     return id
-  }, [])
+  }, [storage.kind])
+  const devicePlatform = (IS_ANDROID ? 'android' : storage.kind === 'browser' ? 'browser' : 'pc') as DeviceInfo['platform']
+  /** 本机显示名（可改，例如 neo7）：只影响界面上的「最后修改：xxx」，不改任何文件名 */
+  const [deviceLabel, setDeviceLabel] = useState(() =>
+    localStorage.getItem('hc:deviceLabel') || defaultDeviceLabel(deviceId, devicePlatform))
+  const [devices, setDevices] = useState<Record<string, DeviceInfo>>({})
 
   const notify = useCallback((msg: string) => {
     setToast(msg)
@@ -165,14 +176,27 @@ export default function App() {
   const lastReloadRef = useRef(Date.now())
   const lastCountRef = useRef(0)
 
+  /** 本机设备名放 ref：改名不应触发 reload 重新执行（那会把整个 App 重新 boot 一遍） */
+  const deviceLabelRef = useRef(deviceLabel)
+  useEffect(() => { deviceLabelRef.current = deviceLabel }, [deviceLabel])
+
   const reload = useCallback(async (root: string, uidToUse = userId): Promise<VaultData> => {
     const d = await loadVault(storage, root, uidToUse)    // 不再整库加载资源：7000 张单词卡 / 500 张题图时，全量 base64 一次能把手机内存打满。
     // 现在只按"屏幕上看得到的那几张"按需加载（见 ensureAssets），已加载的保留不重复读。
-    const [reviewLogs, ds, shared] = await Promise.all([
+    const [reviewLogs, ds, shared, devs] = await Promise.all([
       loadReviewLogs(storage, root, uidToUse),
-      loadDeckState(storage, root, uidToUse),
+      loadDeckState(storage, root, uidToUse, deviceId),
       loadDeckDefaults(storage, root),
+      loadDevices(storage, root),
     ])
+    setDevices(devs)
+    // 登记本机：名字/平台变了或超过一天没记才真正写盘，避免每次刷新都让 Syncthing 重传
+    const seen = devs[deviceId]
+    if (!seen || seen.label !== deviceLabelRef.current || seen.platform !== devicePlatform) {
+      void registerDevice(storage, root, deviceId, deviceLabelRef.current, devicePlatform)
+        .then((info) => setDevices((prev) => ({ ...prev, [info.id]: info })))
+        .catch(() => { /* 登记失败不影响使用，详情里退化成显示设备 id */ })
+    }
     // 订阅 + 卡片 override 计算 inReview（内存层派生，避免与订阅语义冲突）
     const parts: Record<string, string | null> = {}
     for (const c of d.cards) parts[c.id] = c.partition
@@ -188,7 +212,7 @@ export default function App() {
     lastReloadRef.current = Date.now()
     lastCountRef.current = cards.length
     return { ...d, cards }
-  }, [storage, userId])
+  }, [storage, userId, deviceId, devicePlatform])
 
   /**
    * 回到前台时静默刷新（0.5.3）。
@@ -916,8 +940,9 @@ export default function App() {
       // 计入「共用池」的今日进度：只有首次学习算新卡、到期复习算复习
       const poolRoot = card.partition ? shareRoot(deckState, data.tree, card.partition, deckDefaults) : null
       if (wasNew || wasReview) {
-        const ds = await bumpDaily(storage, vaultPath, userId, poolRoot, wasNew ? 'new' : 'review')
-        if (ds) setDeckState(ds)
+        // bumpDaily 只返回聚合后的今日计数（手机上千辛万苦少读一次整份配置），并进内存即可
+        const daily = await bumpDaily(storage, vaultPath, userId, deviceId, poolRoot, wasNew ? 'new' : 'review')
+        if (daily) setDeckState((prev) => ({ ...prev, daily }))
       }
       // 不再整库 reload：复习时每评一张都重读 7000 个卡片文件，手机上每张要白等半秒，
       // 还把"连点评分"的重叠窗口拉长（以前丢进度就是这么来的）。这里只更新这一张卡和日志。
@@ -1191,6 +1216,67 @@ export default function App() {
     await reload(vaultPath)
     notify('设置已保存')
   }
+
+  const doRenameDevice = async (label: string) => {
+    const clean = label.trim()
+    if (!clean || !vaultPath) return
+    setDeviceLabel(clean)
+    localStorage.setItem('hc:deviceLabel', clean)
+    try {
+      const info = await renameDevice(storage, vaultPath, deviceId, clean, devicePlatform)
+      setDevices((prev) => ({ ...prev, [info.id]: info }))
+      notify(`本机名称已改为「${info.label}」`)
+    } catch (e) {
+      notify(`改名失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  /** 详情/面板开着时不抢快捷键（Esc 除外，Esc 就是用来关它们的） */
+  const overlayOpen = Boolean(
+    filterOpen || userOpen || settingsOpen || syncOpen || packOpen || progressOpen
+    || optionsNode || importOpen || detailCard,
+  )
+
+  /** Esc 关闭最上层的那一层（顺序 = 视觉叠放顺序的逆序） */
+  const closeTopOverlay = useCallback(() => {
+    if (importOpen) { setImportOpen(false); return }
+    if (progressOpen) { setProgressOpen(false); return }
+    if (packOpen) { setPackOpen(false); return }
+    if (optionsNode) { setOptionsNode(null); return }
+    if (syncOpen) { setSyncOpen(false); return }
+    if (settingsOpen) { setSettingsOpen(false); return }
+    if (userOpen) { setUserOpen(false); return }
+    if (filterOpen) { setFilterOpen(false); return }
+    if (detailCard) { setDetailCard(null); return }
+  }, [importOpen, progressOpen, packOpen, optionsNode, syncOpen, settingsOpen, userOpen, filterOpen, detailCard])
+
+  const startNewCard = useCallback(() => {
+    if (!data) return
+    setDetailCard(null)
+    setEditingCard(makeCard('standard', selectedNode, deviceId))
+    navigate('editor')
+  }, [data, selectedNode, deviceId, navigate])
+
+  /** Ctrl+K：回到浏览页并把光标放进搜索框 */
+  const focusSearch = useCallback(() => {
+    if (viewRef.current !== 'browse') {
+      viewStack.current = []
+      setView('browse')
+    }
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLInputElement>('input[data-hc-search]')
+      el?.focus()
+      el?.select()
+    }, 40)
+  }, [])
+
+  // 桌面端全局快捷键：Ctrl+N 新建卡、Ctrl+K 搜索、Esc 关最上层
+  // （复习页的 空格/1~4/A/E 在 ReviewView 里绑定，编辑中不与这里冲突）
+  useHotkeys([
+    { key: 'k', ctrl: true, inInput: true, run: () => { if (!overlayOpen && view !== 'editor') focusSearch() } },
+    { key: 'n', ctrl: true, inInput: true, run: () => { if (!overlayOpen && view !== 'editor') startNewCard() } },
+    { key: 'escape', inInput: true, run: closeTopOverlay },
+  ])
 
   if (loading) return <div className="loading">正在加载知识库…</div>
 
@@ -1558,6 +1644,10 @@ export default function App() {
           vaultPath={vaultPath ?? undefined}
           isAndroid={IS_ANDROID}
           version={APP_VERSION}
+          deviceId={deviceId}
+          deviceLabel={deviceLabel}
+          devices={devices}
+          onRenameDevice={(l) => { void doRenameDevice(l) }}
           onOpenUsers={() => { setSettingsOpen(false); setUserOpen(true) }}
           onOpenSync={() => { setSettingsOpen(false); setSyncOpen(true) }}
           onOpenPack={() => { setSettingsOpen(false); setPackOpen(true) }}
@@ -1602,6 +1692,7 @@ export default function App() {
           noteType={data.noteTypes.types.find((t) => t.id === detailCard.type)}
           assetUrls={assetUrls}
           logs={logs}
+          devices={devices}
           memoryMode={view === 'memory'}
           onToggleFavorite={toggleFavorite}
           onToggleReview={toggleMemory}

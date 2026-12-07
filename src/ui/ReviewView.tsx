@@ -7,6 +7,7 @@ import { renderFace, shouldAutoSwap } from '../core/cardRender'
 import { makeQuestion, pickKind, pickNewKind, useQuiz, type QuizOutcome } from '../core/quiz'
 import type { QuizSetting } from '../core/model'
 import { useWordAudio } from './useWordAudio'
+import { useHotkeys } from './useHotkeys'
 import QuizPanel from './QuizPanel'
 import Lightbox from './Lightbox'
 import { GoalRing } from './ProgressPanel'
@@ -87,6 +88,24 @@ export default function ReviewView({
   // QuizPanel 在判定后会补播一次。其他情况（含英→中/拼写）照旧。
   const audioRevealed = question?.kind === 'cn2en' ? true : showBack
   const playAudio = useWordAudio(card, assetUrls, swapped, audioRevealed, index)
+  const hasAudio = Boolean(resolveAudio(card?.transform?.audio, assetUrls))
+
+  /**
+   * 桌面端快捷键（0.5.4）：空格翻面、1~4 评分、A 发音、E 编辑、Esc 结束。
+   * 快测进行中只保留 Esc / E：选择题的 A~D 由 QuizPanel 自己接管，避免和「A 播放发音」打架。
+   * 这一行必须放在两个提前 return 之前 —— 否则完成页那一帧 hook 数量变化会整棵树卸载（学完白屏）。
+   */
+  useHotkeys([
+    { key: 'escape', inInput: true, run: onExit },
+    ...(card ? [{ key: 'e', run: () => onEdit(card) }] : []),
+    ...(card && !question ? [
+      { key: ' ', inInput: true, run: () => { if (!showBack) setShowBack(true) } },
+      { key: 'a', run: () => { if (hasAudio) playAudio() } },
+      ...(showBack
+        ? RATINGS.map((r, i) => ({ key: String(i + 1), run: () => { void rate(r) } }))
+        : []),
+    ] : []),
+  ], !lightbox)
 
   if (queue.length === 0) {
     return (
@@ -265,12 +284,12 @@ export default function ReviewView({
       </div>
       {question ? null : !showBack ? (
         <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
-          <button className="btn primary" style={{ padding: '10px 32px' }} onClick={() => setShowBack(true)}>显示背面</button>
+          <button className="btn primary" style={{ padding: '10px 32px' }} onClick={() => setShowBack(true)} title="快捷键：空格">显示背面</button>
         </div>
       ) : (
         <div className="review-actions">
-          {RATINGS.map((r) => (
-            <button key={r} className={`rate-btn ${r}`} onClick={() => void rate(r)} disabled={saving}>
+          {RATINGS.map((r, i) => (
+            <button key={r} className={`rate-btn ${r}`} onClick={() => void rate(r)} disabled={saving} title={`快捷键：${i + 1}`}>
               <strong>{RATING_LABELS[r]}</strong>
               <small>{ratingHint(r, card, optionForCard?.(card))}</small>
             </button>
