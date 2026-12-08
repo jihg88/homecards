@@ -49,14 +49,22 @@ export interface HomeCardsAPI {
   /** 牌组包：调起系统文件选择器 / 保存对话框，返回原始字节（base64） */
   pickImportFile?(): Promise<{ name: string; base64: string } | null>
   saveExportFile?(o: { name: string; base64: string }): Promise<boolean>
+  /** 桌面端：选一个纯文本文件并直接读成字符串（AI 制卡台用） */
+  pickTextFile?(): Promise<{ name: string; text: string } | null>
   /** 安卓端：列出 Download 目录里的可导入文件（系统文件选择器回调在部分 ROM 上不可靠） */
   listDownloads?(): Promise<{ files: { name: string; path: string; size: number }[] }>
   /** 手机端：用系统浏览器打开链接 */
   openUrl?(url: string): Promise<void>
   /** 手机端：安装内置的 Syncthing-Fork（打包在 APK 里，不依赖外网） */
   installSyncApp?(): Promise<{ installed: boolean; needsPermission: boolean; launched?: boolean }>
-  /** 手机端：原生发 HTTP（绕过 CORS，并自动跟随 http→https 与自签证书） */
-  httpRequest?(o: { url: string; method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; body: string; finalUrl?: string }>
+  /** 原生发 HTTP（绕过 CORS；桌面走主进程，手机走 OkHttp/URLConnection）。AI 制卡台的模型请求走这里 */
+  httpRequest?(o: {
+    url: string
+    method?: string
+    headers?: Record<string, string>
+    body?: string
+    timeoutMs?: number        // 仅桌面端生效；手机上固定 8 秒读超时
+  }): Promise<{ status: number; body: string; finalUrl?: string }>
 }
 
 declare global {

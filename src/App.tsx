@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Card, DeckOption, FunSetting, QuickMode, Rating, ReviewLog, Settings, TreeNode } from './core/model'
-import { addDays, defaultSched, makeCard, todayStr, uid } from './core/model'
+import type { AISetting, Card, DeckOption, FunSetting, QuickMode, Rating, ReviewLog, Settings, TreeNode } from './core/model'
+import { DEFAULT_AI, addDays, defaultSched, makeCard, todayStr, uid } from './core/model'
 import { cardsInBranch, cardsInScope, descendantsOf, partitionRankMap } from './core/filter'
 import { dailyStats, localDateOf, streakInfo } from './core/progress'
 import { buildQueue } from './core/studyQueue'
@@ -42,12 +42,14 @@ import DeckOptionsPanel from './ui/DeckOptionsPanel'
 import WordImportPanel, { type WordRow, type ImportItem } from './ui/WordImportPanel'
 import PackDialog from './ui/PackDialog'
 import ProgressPanel from './ui/ProgressPanel'
+import AICardsPanel from './ui/AICardsPanel'
+import type { CardDraft } from './core/ai'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
 import {
   addUser, currentUser, listUsers, removeUser, renameUser, switchUser, bulkResetUserSched,
 } from './storage/users'
 
-type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile' | 'memory'
+type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile' | 'memory' | 'ai'
 
 export default function App() {
   const dialog = useDialog()
@@ -1210,6 +1212,16 @@ export default function App() {
     } catch { /* 写失败不打断界面，下次保存设置时会重写 */ }
   }
 
+  /** AI 连接参数改一下立刻生效，不整库重读 */
+  const saveAISetting = async (ai: AISetting) => {
+    if (!vaultPath || !data) return
+    const next = { ...data.settings, ai }
+    setData({ ...data, settings: next })
+    try {
+      await saveSettings(storage, vaultPath, next)
+    } catch { /* 写失败不打断界面，下次保存设置时会重写 */ }
+  }
+
   const saveSettingsNow = async (s: Settings) => {
     if (!vaultPath) return
     await saveSettings(storage, vaultPath, s)
@@ -1250,6 +1262,37 @@ export default function App() {
     if (detailCard) { setDetailCard(null); return }
   }, [importOpen, progressOpen, packOpen, optionsNode, syncOpen, settingsOpen, userOpen, filterOpen, detailCard])
 
+  /**
+   * AI 制卡台写库：与单词批量导入同一套做法 —— 直接写 cards/<id>.json，
+   * 不碰用户状态，于是新卡按"未学习"出现；写完 reload 一次。
+   */
+  const importAiDrafts = async (
+    drafts: CardDraft[], nodeId: string | null, typeId: string, tags: string[],
+  ): Promise<number> => {
+    if (!vaultPath || !data) throw new Error('知识库未加载')
+    let n = 0
+    for (const d of drafts) {
+      const card: Card = {
+        ...makeCard(typeId, nodeId, deviceId),
+        front: d.front,
+        back: d.back,
+        remark: d.note ? `<p>${d.note.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>` : '',
+        tags: [...new Set([...(d.tags ?? []), ...tags].filter(Boolean))],
+      }
+      await storage.write(join(vaultPath, 'cards', `${card.id}.json`), JSON.stringify(card))
+      n++
+    }
+    await reload(vaultPath)
+    const name = nodeId ? data.tree.nodes.find((x) => x.id === nodeId)?.name : ''
+    notify(name ? `已导入 ${n} 张到「${name}」` : `已导入 ${n} 张（未分区）`)
+    if (nodeId) {
+      setSelectedNode(nodeId)
+      viewStack.current = []
+      setView('browse')
+    }
+    return n
+  }
+
   const startNewCard = useCallback(() => {
     if (!data) return
     setDetailCard(null)
@@ -1275,6 +1318,7 @@ export default function App() {
   useHotkeys([
     { key: 'k', ctrl: true, inInput: true, run: () => { if (!overlayOpen && view !== 'editor') focusSearch() } },
     { key: 'n', ctrl: true, inInput: true, run: () => { if (!overlayOpen && view !== 'editor') startNewCard() } },
+    { key: 'g', ctrl: true, inInput: true, run: () => { if (!overlayOpen && !IS_ANDROID && view !== 'editor' && view !== 'ai') navigate('ai') } },
     { key: 'escape', inInput: true, run: closeTopOverlay },
   ])
 
@@ -1418,6 +1462,9 @@ export default function App() {
           {view !== 'memory' && (
             <>
               <button className="btn sm" onClick={() => setFilterOpen(true)}>🎯 高级筛选</button>
+              {!IS_ANDROID && (
+                <button className="btn sm" title="AI 制卡台（Ctrl+G）：把材料拆成卡片，逐张校对再入库" onClick={() => navigate('ai')}>🤖 AI 制卡</button>
+              )}
               <button className="btn sm" onClick={() => navigate('mobile')}>＋ 制卡</button>
             </>
           )}
@@ -1554,6 +1601,19 @@ export default function App() {
           )}
           {view === 'quick' && (
             <QuickReviewView cards={quickCards} assetUrls={assetUrls} onNeedAssets={ensureAssets} onExit={goBack} restore={quickRestore} autoSwap={data.settings.autoSwap} quickMode={quickMode} quiz={data.settings.quiz} />
+          )}
+          {view === 'ai' && (
+            <AICardsPanel
+              tree={data.tree}
+              cards={data.cards}
+              noteTypes={data.noteTypes.types}
+              aiSetting={data.settings.ai ?? DEFAULT_AI}
+              defaultNode={selectedNode}
+              onSaveSetting={(s) => { void saveAISetting(s) }}
+              onImport={importAiDrafts}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onClose={() => goBack()}
+            />
           )}
           {view === 'mobile' && (
             <MobileCapture

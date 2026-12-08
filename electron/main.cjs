@@ -3,6 +3,12 @@ const path = require('path')
 const fs = require('fs')
 const syncthing = require('./syncthing.cjs')
 
+// 调试/自动化用的两个环境变量（生产不设 = 行为完全不变）：
+//   HC_USER_DATA  指定独立的配置目录，测试时不去动用户正在用的那份
+//   HC_DEBUG_PORT 打开远程调试端口（CDP），方便脚本驱动界面做回归
+if (process.env.HC_USER_DATA) app.setPath('userData', process.env.HC_USER_DATA)
+if (process.env.HC_DEBUG_PORT) app.commandLine.appendSwitch('remote-debugging-port', process.env.HC_DEBUG_PORT)
+
 const configPath = path.join(app.getPath('userData'), 'homecards-config.json')
 
 let mainWindow = null
@@ -152,6 +158,18 @@ app.whenReady().then(() => {
     return { name: path.basename(p), base64: fs.readFileSync(p).toString('base64') }
   })
 
+  // AI 制卡台：选一个纯文本文件直接读成字符串（PDF 不在这里处理，扫描版交给题库 worker）
+  ipcMain.handle('hc:pickTextFile', async () => {
+    const r = await dialog.showOpenDialog({
+      title: '选择文本文件（txt / md / csv）',
+      properties: ['openFile'],
+      filters: [{ name: '文本', extensions: ['txt', 'md', 'markdown', 'csv'] }, { name: '全部文件', extensions: ['*'] }],
+    })
+    if (r.canceled || !r.filePaths.length) return null
+    const p = r.filePaths[0]
+    return { name: path.basename(p), text: fs.readFileSync(p, 'utf8') }
+  })
+
   ipcMain.handle('hc:saveExportFile', async (_event, o) => {
     const r = await dialog.showSaveDialog({
       title: '保存 HomeCards 牌组包',
@@ -200,6 +218,33 @@ app.whenReady().then(() => {
     if (r.status < 200 || r.status >= 300) throw new Error(`HTTP ${r.status}`)
     return r.buffer.toString('base64')
   })
+
+  /**
+   * 通用 HTTP（AI 制卡台）：GET / POST，自定义 header 与 body，超时按调用方给的来。
+   * 渲染层直接 fetch http://127.0.0.1:11434 会被 file:// 的 CORS 挡掉，本地模型只能从主进程走。
+   * 注意不做重定向跟随：Ollama / OpenAI 兼容接口都不该 3xx，真出现就直接把状态码交给界面。
+   */
+  const httpSend = (o) => new Promise((resolve, reject) => {
+    try {
+      const u = new URL(o.url)
+      const mod = u.protocol === 'http:' ? require('http') : require('https')
+      const body = typeof o.body === 'string' && o.body.length ? Buffer.from(o.body, 'utf8') : undefined
+      const headers = { 'User-Agent': 'HomeCards/1.0', ...(o.headers || {}) }
+      if (body) headers['Content-Length'] = String(body.length)
+      const req = mod.request(u, { method: (o.method || 'GET').toUpperCase(), headers }, (res) => {
+        const chunks = []
+        res.on('data', (c) => chunks.push(c))
+        res.on('end', () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString('utf8') }))
+      })
+      req.on('error', reject)
+      const timeout = Math.max(5000, Number(o.timeoutMs) || 60000)
+      req.setTimeout(timeout, () => req.destroy(new Error(`请求超时（${Math.round(timeout / 1000)} 秒）`)))
+      if (body) req.write(body)
+      req.end()
+    } catch (e) { reject(e) }
+  })
+
+  ipcMain.handle('hc:httpRequest', async (_event, o) => httpSend(o || {}))
 
   createWindow()
 

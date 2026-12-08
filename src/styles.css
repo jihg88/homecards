@@ -904,3 +904,49 @@ img { max-width: 100%; }
   .badge-mark { width: 34px; height: 34px; font-size: 12px; }
   .badge-name { font-size: 11px; }
 }
+
+/* ===== AI 制卡台（0.5.5，仅桌面端） =====
+   注意：这一块全在 content 区里滚动，不能再套 height:100% 之类的布局，
+   否则手机端误入时会把顶栏顶掉（虽然入口只在桌面显示）。 */
+.ai-panel { padding: 18px 22px 60px; max-width: 1080px; margin: 0 auto; }
+.ai-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
+.ai-head h2 { margin: 0 0 4px; font-size: 20px; }
+.ai-head h2 small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 8px; }
+.ai-head .desc { margin: 0; font-size: 12px; color: var(--muted); }
+.ai-head-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ai-model { font-size: 12px; background: var(--primary-light); color: var(--primary); padding: 4px 10px; border-radius: 10px; }
+
+.ai-step { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+.ai-step-title { font-size: 13px; font-weight: 600; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.ai-step-title b { width: 20px; height: 20px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
+.ai-source { width: 100%; min-height: 150px; resize: vertical; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font: inherit; line-height: 1.6; }
+.ai-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.ai-row > .desc { font-size: 12px; color: var(--muted); }
+.ai-mini { padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; width: 128px; font: inherit; font-size: 13px; }
+.ai-row select { padding: 6px; font: inherit; font-size: 13px; border: 1px solid var(--border); border-radius: 7px; }
+
+.ai-progress { height: 6px; background: #f1f5f9; border-radius: 4px; overflow: hidden; margin-top: 12px; }
+.ai-progress-bar { height: 100%; background: var(--primary); transition: width .2s ease; }
+.ai-logs { margin-top: 10px; max-height: 180px; overflow: auto; font-size: 12px; line-height: 1.75; color: var(--muted); background: #fafafa; border-radius: 8px; padding: 8px 10px; }
+.ai-logs .bad { color: #b91c1c; }
+
+.ai-summary { font-size: 13px; gap: 14px; }
+.ai-summary .warn { color: #b45309; }
+
+.ai-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.ai-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.ai-card.off { opacity: .62; background: #fafafa; }
+.ai-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+.ai-card-head .checkbox { font-weight: 600; }
+.ai-conf { font-size: 11px; color: var(--primary); background: var(--primary-light); padding: 1px 7px; border-radius: 9px; }
+.ai-conf.low { color: #b45309; background: #fef3c7; }
+.ai-tag { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: #fef3c7; color: #b45309; }
+.ai-tag.ghost { background: #f1f5f9; color: var(--muted); }
+.ai-dup-note { font-size: 12px; color: #b45309; background: #fffbeb; border-left: 3px solid #f59e0b; padding: 6px 10px; border-radius: 0 6px 6px 0; margin-bottom: 8px; }
+
+.ai-field { display: flex; gap: 10px; align-items: flex-start; margin-top: 6px; }
+.ai-field-label { flex: 0 0 32px; font-size: 12px; color: var(--muted); padding-top: 7px; }
+.ai-input { flex: 1; width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 14px; line-height: 1.6; resize: none; overflow: hidden; }
+.ai-input:focus, .ai-source:focus, .ai-mini:focus, .ai-row select:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,.1); }
+.ai-note { margin: 6px 0 0; }
+.ai-foot .ai-row { margin-top: 6px; }

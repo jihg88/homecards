@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { Card, ReviewLog, Settings } from '../core/model'
-import { DEFAULT_QUIZ, RATING_LABELS, todayStr } from '../core/model'
+import { DEFAULT_AI, DEFAULT_QUIZ, RATING_LABELS, todayStr } from '../core/model'
+import type { AISetting } from '../core/model'
+import { testConnection } from '../core/llm'
 import type { DeviceInfo } from '../storage/devices'
 
 interface Props {
@@ -35,6 +37,25 @@ export default function SettingsPanel({
   const [tab, setTab] = useState<'settings' | 'stats'>('settings')
   const [draft, setDraft] = useState<Settings>({ ...settings })
   const [labelDraft, setLabelDraft] = useState(deviceLabel ?? '')
+  const [aiTesting, setAiTesting] = useState(false)
+  const [aiTest, setAiTest] = useState<{ ok: boolean; msg: string } | null>(null)
+
+  /** 测试连接：用草稿里的参数直接探一次，不等「保存设置」 */
+  const runAiTest = async () => {
+    setAiTesting(true)
+    setAiTest(null)
+    try {
+      const r = await testConnection(draft.ai ?? DEFAULT_AI)
+      setAiTest({ ok: r.ok, msg: r.message })
+      if (r.ok && r.models.length && !(r.models as string[]).includes(draft.ai?.model ?? '')) {
+        setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), model: r.models[0] } })
+      }
+    } catch (e) {
+      setAiTest({ ok: false, msg: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setAiTesting(false)
+    }
+  }
   const others = Object.values(devices ?? {}).filter((d) => d.id !== deviceId)
 
   const stats = useMemo(() => {
@@ -298,6 +319,107 @@ export default function SettingsPanel({
                   )}
                 </div>
               </div>
+              {!isAndroid && (
+                <>
+                  <div className="field-label">AI 制卡台（仅桌面端）</div>
+                  <div className="settings-row">
+                    <div style={{ width: '100%' }}>
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={draft.ai?.enabled ?? DEFAULT_AI.enabled}
+                          onChange={(e) => setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), enabled: e.target.checked } })}
+                        />
+                        启用 AI 制卡台（顶栏「🤖 AI 制卡」，快捷键 Ctrl+G）
+                      </label>
+                      <div className="desc" style={{ marginBottom: 10 }}>
+                        默认连本机 Ollama：不出网、不花钱。换成 OpenAI 兼容接口时，<b>API Key 会写进知识库的 settings.json</b>
+                        （跟着 Syncthing 同步到各端，介意就别填）。这里只存连接参数，材料不会上传到任何第三方。
+                      </div>
+                      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                        <div>
+                          <div className="desc" style={{ marginBottom: 4 }}>后端</div>
+                          <select
+                            value={draft.ai?.provider ?? DEFAULT_AI.provider}
+                            onChange={(e) => setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), provider: e.target.value as AISetting['provider'] } })}
+                            style={{ padding: 6 }}
+                          >
+                            <option value="ollama">Ollama（本地）</option>
+                            <option value="openai">OpenAI 兼容（云端 / 自建）</option>
+                          </select>
+                        </div>
+                        <div style={{ minWidth: 230, flex: 1 }}>
+                          <div className="desc" style={{ marginBottom: 4 }}>地址</div>
+                          <input
+                            value={draft.ai?.baseUrl ?? DEFAULT_AI.baseUrl}
+                            onChange={(e) => setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), baseUrl: e.target.value } })}
+                            placeholder={DEFAULT_AI.baseUrl}
+                            style={{ padding: 6, width: '100%' }}
+                          />
+                        </div>
+                        <div style={{ minWidth: 170 }}>
+                          <div className="desc" style={{ marginBottom: 4 }}>模型</div>
+                          <input
+                            value={draft.ai?.model ?? ''}
+                            onChange={(e) => setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), model: e.target.value } })}
+                            placeholder="qwen2.5:7b"
+                            style={{ padding: 6, width: '100%' }}
+                          />
+                        </div>
+                        <button className="btn sm" disabled={aiTesting} onClick={() => void runAiTest()}>
+                          {aiTesting ? '测试中…' : '测试连接'}
+                        </button>
+                      </div>
+                      {(draft.ai?.provider ?? DEFAULT_AI.provider) === 'openai' && (
+                        <div style={{ marginTop: 12 }}>
+                          <div className="desc" style={{ marginBottom: 4 }}>API Key</div>
+                          <input
+                            type="password"
+                            value={draft.ai?.apiKey ?? ''}
+                            onChange={(e) => setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), apiKey: e.target.value } })}
+                            placeholder="sk-…"
+                            style={{ padding: 6, width: '100%', maxWidth: 420 }}
+                          />
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', marginTop: 12 }}>
+                        <div>
+                          <div className="desc" style={{ marginBottom: 4 }}>单块字数</div>
+                          <input
+                            type="number" min="400" max="6000" step="100"
+                            value={draft.ai?.chunkChars ?? DEFAULT_AI.chunkChars}
+                            onChange={(e) => setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), chunkChars: Math.max(400, Math.min(6000, Number(e.target.value) || DEFAULT_AI.chunkChars)) } })}
+                            style={{ padding: 6, width: 90 }}
+                          />
+                        </div>
+                        <div>
+                          <div className="desc" style={{ marginBottom: 4 }}>温度</div>
+                          <input
+                            type="number" min="0" max="1.5" step="0.1"
+                            value={draft.ai?.temperature ?? DEFAULT_AI.temperature}
+                            onChange={(e) => setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), temperature: Math.max(0, Math.min(1.5, Number(e.target.value) || 0)) } })}
+                            style={{ padding: 6, width: 90 }}
+                          />
+                        </div>
+                        <div>
+                          <div className="desc" style={{ marginBottom: 4 }}>超时（秒）</div>
+                          <input
+                            type="number" min="20" max="600" step="10"
+                            value={draft.ai?.timeoutSec ?? DEFAULT_AI.timeoutSec}
+                            onChange={(e) => setDraft({ ...draft, ai: { ...(draft.ai ?? DEFAULT_AI), timeoutSec: Math.max(20, Math.min(600, Number(e.target.value) || DEFAULT_AI.timeoutSec)) } })}
+                            style={{ padding: 6, width: 90 }}
+                          />
+                        </div>
+                      </div>
+                      {aiTest && (
+                        <p className="hint" style={{ color: aiTest.ok ? 'var(--primary)' : '#b91c1c', marginTop: 10 }}>
+                          {aiTest.msg}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
             </>
           ) : (
             <>

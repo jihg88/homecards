@@ -161,6 +161,36 @@ export interface FunSetting {
 
 export const DEFAULT_FUN: FunSetting = { enabled: true, dailyGoal: 20, celebrate: true }
 
+/**
+ * AI 制卡台（0.5.5）。只存"怎么连模型"，不存任何正文。
+ * 默认走本机 Ollama：零费用、零上传；baseUrl 也能填局域网里另一台机器（比如小主机的 Ollama）。
+ * apiKey 会写进 vault 的 settings.json —— 它跟 Syncthing 同步，介意的话把云端模型留空、只用本地。
+ */
+export type AiProvider = 'ollama' | 'openai'
+
+export interface AISetting {
+  enabled: boolean
+  provider: AiProvider
+  /** ollama: http://127.0.0.1:11434；openai 兼容: https://api.xxx.com/v1 */
+  baseUrl: string
+  model: string          // 空 = 用 Ollama 第一个可用模型
+  apiKey: string
+  temperature: number
+  chunkChars: number     // 每块送入模型的字数上限
+  timeoutSec: number     // 单次请求超时（本地 7B 慢，默认给足）
+}
+
+export const DEFAULT_AI: AISetting = {
+  enabled: true,
+  provider: 'ollama',
+  baseUrl: 'http://127.0.0.1:11434',
+  model: '',
+  apiKey: '',
+  temperature: 0.2,
+  chunkChars: 1600,
+  timeoutSec: 120,
+}
+
 export interface Settings {
   version: number
   favoriteSyncsReview: boolean // 收藏时自动加入背诵牌组
@@ -172,6 +202,7 @@ export interface Settings {
   autoSwap: AutoSwapSetting    // 复习时自动交换正反
   quiz?: QuizSetting           // 单词类快测模式（限时选择题/拼写）
   fun?: FunSetting             // 打卡与趣味化
+  ai?: AISetting               // AI 制卡台的模型连接（0.5.5）
 }
 
 /**
@@ -218,6 +249,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoSwap: DEFAULT_AUTO_SWAP,
   quiz: DEFAULT_QUIZ,
   fun: DEFAULT_FUN,
+  ai: DEFAULT_AI,
 }
 
 export interface ReviewLog {
