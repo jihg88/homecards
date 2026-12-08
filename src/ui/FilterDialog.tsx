@@ -29,8 +29,9 @@ interface Props {
 }
 
 function stripHtml(html: string): string {
+  // 同 CardList：先摘掉媒体标签，否则临时 div 会替我们发一轮 404 的图片请求
   const d = document.createElement('div')
-  d.innerHTML = html
+  d.innerHTML = html.replace(/<\/?(img|audio|video|source|iframe)\b[^>]*>/gi, ' ')
   return (d.textContent || '').replace(/\s+/g, ' ').trim()
 }
 

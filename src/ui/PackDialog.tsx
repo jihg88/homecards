@@ -23,12 +23,14 @@ interface Props {
   deckDefaults: DeckDefaults
   onClose: () => void
   onImported: () => void
+  /** 转到「从 Anki 导入」（0.6.0）；手机端没有 AnkiConnect 入口时可以不传 */
+  onOpenAnki?: () => void
 }
 
 type Tab = 'export' | 'import'
 
 export default function PackDialog(props: Props) {
-  const { tree, cards, selectedNode, storage, root, userId, deviceId, deckState, deckDefaults, noteTypes, onClose, onImported } = props
+  const { tree, cards, selectedNode, storage, root, userId, deviceId, deckState, deckDefaults, noteTypes, onClose, onImported, onOpenAnki } = props
   const [tab, setTab] = useState<Tab>('export')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
@@ -194,6 +196,12 @@ export default function PackDialog(props: Props) {
           ) : (
             <>
               <p className="hint" style={{ marginTop: 0 }}>支持 <code>.homecards</code> / <code>.zip</code> / <code>.csv</code> / <code>.json</code>。导入前会先读取并让你确认策略。</p>
+              {onOpenAnki && (
+                <div className="import-row" style={{ marginTop: 0, marginBottom: 10, gap: 10 }}>
+                  <button className="btn sm" onClick={onOpenAnki} disabled={busy}>🅰 从本机 Anki 导入</button>
+                  <span className="hint">连着本机 Anki（AnkiConnect）直接取牌组，不用先导出 .apkg</span>
+                </div>
+              )}
               {IS_ANDROID ? (
                 <>
                   <button className="btn sm" onClick={loadDownloads} disabled={busy}>🔄 刷新下载目录</button>

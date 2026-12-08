@@ -40,10 +40,17 @@ interface Props {
 const PAGE_SIZE = 60
 
 const stripCache = new Map<string, string>()
-function stripHtml(html: string): string {  const hit = stripCache.get(html)
+/**
+ * 媒体标签先替换成空格再解析：临时 div 里的 <img src="assets/x.png"> 会让浏览器
+ * 真去按相对路径加载一次（桌面端打到 dist/assets/、手机端打到 file:///assets/），
+ * 全是 404，纯属白发请求。这儿只用来取文字，本来也不需要图片。
+ */
+const MEDIA_TAG_RE = /<\/?(img|audio|video|source|iframe)\b[^>]*>/gi
+function stripHtml(html: string): string {
+  const hit = stripCache.get(html)
   if (hit !== undefined) return hit
   const d = document.createElement('div')
-  d.innerHTML = html
+  d.innerHTML = html.replace(MEDIA_TAG_RE, ' ')
   const out = (d.textContent || '').replace(/\s+/g, ' ').trim()
   if (stripCache.size > 3000) stripCache.clear()
   stripCache.set(html, out)

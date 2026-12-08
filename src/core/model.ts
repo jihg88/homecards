@@ -191,6 +191,20 @@ export const DEFAULT_AI: AISetting = {
   timeoutSec: 120,
 }
 
+/**
+ * Anki 导入（0.6.0）：只存「怎么连本机 Anki」，不存任何牌组数据。
+ * AnkiConnect 只在本机跑，所以默认就 127.0.0.1:8765；apiKey 留空 = AnkiConnect 默认配置。
+ */
+export interface AnkiSetting {
+  baseUrl: string
+  apiKey: string
+}
+
+export const DEFAULT_ANKI_SETTING: AnkiSetting = {
+  baseUrl: 'http://127.0.0.1:8765',
+  apiKey: '',
+}
+
 export interface Settings {
   version: number
   favoriteSyncsReview: boolean // 收藏时自动加入背诵牌组
@@ -203,6 +217,7 @@ export interface Settings {
   quiz?: QuizSetting           // 单词类快测模式（限时选择题/拼写）
   fun?: FunSetting             // 打卡与趣味化
   ai?: AISetting               // AI 制卡台的模型连接（0.5.5）
+  anki?: AnkiSetting           // 从本机 Anki 导入的连接（0.6.0）
 }
 
 /**
@@ -250,6 +265,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quiz: DEFAULT_QUIZ,
   fun: DEFAULT_FUN,
   ai: DEFAULT_AI,
+  anki: DEFAULT_ANKI_SETTING,
 }
 
 export interface ReviewLog {

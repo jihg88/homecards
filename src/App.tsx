@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AISetting, Card, DeckOption, FunSetting, QuickMode, Rating, ReviewLog, Settings, TreeNode } from './core/model'
-import { DEFAULT_AI, addDays, defaultSched, makeCard, todayStr, uid } from './core/model'
+import { DEFAULT_AI, DEFAULT_ANKI_SETTING, addDays, defaultSched, makeCard, todayStr, uid } from './core/model'
 import { cardsInBranch, cardsInScope, descendantsOf, partitionRankMap } from './core/filter'
 import { dailyStats, localDateOf, streakInfo } from './core/progress'
 import { buildQueue } from './core/studyQueue'
@@ -43,6 +43,7 @@ import WordImportPanel, { type WordRow, type ImportItem } from './ui/WordImportP
 import PackDialog from './ui/PackDialog'
 import ProgressPanel from './ui/ProgressPanel'
 import AICardsPanel from './ui/AICardsPanel'
+import AnkiImportDialog from './ui/AnkiImportDialog'
 import { checkUpdate, installUpdate, type UpdateStatus } from './storage/updates'
 import type { CardDraft } from './core/ai'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
@@ -100,6 +101,7 @@ export default function App() {
   const [optionsNode, setOptionsNode] = useState<TreeNode | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [packOpen, setPackOpen] = useState(false)
+  const [ankiOpen, setAnkiOpen] = useState(false)
   const [progressOpen, setProgressOpen] = useState(false)
   const [studyNode, setStudyNode] = useState<string | null>(null)
   const viewStack = useRef<View[]>([])
@@ -131,8 +133,8 @@ export default function App() {
 
   // 打开弹窗时收起侧栏，避免手机上层级遮挡
   useEffect(() => {
-    if (filterOpen || userOpen || settingsOpen || detailCard || syncOpen || packOpen) setSidebarOpen(false)
-  }, [filterOpen, userOpen, settingsOpen, detailCard, syncOpen, packOpen])
+    if (filterOpen || userOpen || settingsOpen || detailCard || syncOpen || packOpen || ankiOpen) setSidebarOpen(false)
+  }, [filterOpen, userOpen, settingsOpen, detailCard, syncOpen, packOpen, ankiOpen])
 
   // 应用自定义字体大小
   useEffect(() => {
@@ -1290,7 +1292,7 @@ export default function App() {
 
   /** 详情/面板开着时不抢快捷键（Esc 除外，Esc 就是用来关它们的） */
   const overlayOpen = Boolean(
-    filterOpen || userOpen || settingsOpen || syncOpen || packOpen || progressOpen
+    filterOpen || userOpen || settingsOpen || syncOpen || packOpen || ankiOpen || progressOpen
     || optionsNode || importOpen || detailCard,
   )
 
@@ -1298,6 +1300,7 @@ export default function App() {
   const closeTopOverlay = useCallback(() => {
     if (importOpen) { setImportOpen(false); return }
     if (progressOpen) { setProgressOpen(false); return }
+    if (ankiOpen) { setAnkiOpen(false); return }
     if (packOpen) { setPackOpen(false); return }
     if (optionsNode) { setOptionsNode(null); return }
     if (syncOpen) { setSyncOpen(false); return }
@@ -1305,7 +1308,7 @@ export default function App() {
     if (userOpen) { setUserOpen(false); return }
     if (filterOpen) { setFilterOpen(false); return }
     if (detailCard) { setDetailCard(null); return }
-  }, [importOpen, progressOpen, packOpen, optionsNode, syncOpen, settingsOpen, userOpen, filterOpen, detailCard])
+  }, [importOpen, progressOpen, ankiOpen, packOpen, optionsNode, syncOpen, settingsOpen, userOpen, filterOpen, detailCard])
 
   /**
    * AI 制卡台写库：与单词批量导入同一套做法 —— 直接写 cards/<id>.json，
@@ -1791,6 +1794,25 @@ export default function App() {
           deckDefaults={deckDefaults}
           onClose={() => setPackOpen(false)}
           onImported={() => { void reload(vaultPath); notify('导入完成，知识库已刷新') }}
+          onOpenAnki={() => { setPackOpen(false); setAnkiOpen(true) }}
+        />
+      )}
+      {ankiOpen && vaultPath && data && (
+        <AnkiImportDialog
+          tree={data.tree}
+          cards={data.cards}
+          noteTypes={data.noteTypes.types}
+          storage={storage}
+          root={vaultPath}
+          userId={userId}
+          deviceId={deviceId}
+          deckState={deckState}
+          deckDefaults={deckDefaults}
+          ankiSetting={data.settings.anki ?? DEFAULT_ANKI_SETTING}
+          defaultNode={selectedNode}
+          onSaveSetting={(s) => { void saveSettingsNow({ ...data.settings, anki: s }) }}
+          onClose={() => setAnkiOpen(false)}
+          onImported={() => { void reload(vaultPath); notify('Anki 导入完成，知识库已刷新') }}
         />
       )}
       {progressOpen && (
