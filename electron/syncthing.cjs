@@ -60,6 +60,8 @@ function locate(cfg) {
   if (cfg.syncthingHome) dirs.push(cfg.syncthingHome)
   if (cfg.vaultPath) dirs.push(path.join(path.dirname(cfg.vaultPath), '.syncthing'))
   dirs.push(path.join(process.cwd(), '.syncthing'))
+  // 绿色版：exe 是解压到临时目录跑的，得用 PORTABLE_EXECUTABLE_DIR 找用户真实存放位置
+  if (process.env.PORTABLE_EXECUTABLE_DIR) dirs.push(path.join(process.env.PORTABLE_EXECUTABLE_DIR, '.syncthing'))
   dirs.push(path.join(path.dirname(process.execPath), '.syncthing'))
   if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Syncthing'))
   dirs.push('C:\\Program Files\\Syncthing')

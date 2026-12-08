@@ -3,6 +3,8 @@ import type { Card, ReviewLog, Settings } from '../core/model'
 import { DEFAULT_AI, DEFAULT_QUIZ, RATING_LABELS, todayStr } from '../core/model'
 import type { AISetting } from '../core/model'
 import { testConnection } from '../core/llm'
+import type { UpdateStatus } from '../storage/updates'
+import UpdateCard from './UpdateCard'
 import type { DeviceInfo } from '../storage/devices'
 
 interface Props {
@@ -27,12 +29,20 @@ interface Props {
   deviceLabel?: string
   devices?: Record<string, DeviceInfo>
   onRenameDevice?: (label: string) => void
+  /** 局域网更新分发（0.5.6）：知识库 updates/ 里的新版本 */
+  update?: UpdateStatus | null
+  updateChecking?: boolean
+  updateInstalling?: boolean
+  updateMsg?: string
+  onCheckUpdate?: () => void
+  onInstallUpdate?: () => void
 }
 
 export default function SettingsPanel({
   settings, logs, cards, onSaveSettings, onClose,
   userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onOpenPack, onCopyPath, onReload, version = '—',
   deviceId, deviceLabel, devices, onRenameDevice,
+  update, updateChecking, updateInstalling, updateMsg, onCheckUpdate, onInstallUpdate,
 }: Props) {
   const [tab, setTab] = useState<'settings' | 'stats'>('settings')
   const [draft, setDraft] = useState<Settings>({ ...settings })
@@ -114,6 +124,18 @@ export default function SettingsPanel({
                   )}
                 </div>
               </div>
+              {onCheckUpdate && onInstallUpdate && (
+                <UpdateCard
+                  version={version}
+                  isAndroid={Boolean(isAndroid)}
+                  status={update ?? null}
+                  checking={Boolean(updateChecking)}
+                  installing={Boolean(updateInstalling)}
+                  msg={updateMsg}
+                  onCheck={onCheckUpdate}
+                  onInstall={onInstallUpdate}
+                />
+              )}
               <div className="settings-row">
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="desc" style={{ marginBottom: 2 }}>本机设备名</div>

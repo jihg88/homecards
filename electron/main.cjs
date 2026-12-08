@@ -7,6 +7,19 @@ const syncthing = require('./syncthing.cjs')
 //   HC_USER_DATA  指定独立的配置目录，测试时不去动用户正在用的那份
 //   HC_DEBUG_PORT 打开远程调试端口（CDP），方便脚本驱动界面做回归
 if (process.env.HC_USER_DATA) app.setPath('userData', process.env.HC_USER_DATA)
+
+/**
+ * 绿色版（Portable）：配置跟着 exe 走，真正可以「拷贝文件夹 = 换电脑」。
+ *
+ * electron-builder 的 portable 是自解压型：每次运行会解压到 %TEMP%\xxxx 再从那里启动，
+ * 所以 process.execPath 是**临时目录**，不能用来定位配置。用户把 exe 放在哪，由
+ * PORTABLE_EXECUTABLE_DIR 告诉我们。数据放它旁边的 HomeCards-data\ 里 ——
+ * 连同知识库同级的 .syncthing\ 一起拷到另一台电脑，打开就是原来那套配置。
+ * 安装版（NSIS）没有这个环境变量，仍然用 %APPDATA%\HomeCards。
+ */
+if (!process.env.HC_USER_DATA && process.env.PORTABLE_EXECUTABLE_DIR) {
+  app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'HomeCards-data'))
+}
 if (process.env.HC_DEBUG_PORT) app.commandLine.appendSwitch('remote-debugging-port', process.env.HC_DEBUG_PORT)
 
 const configPath = path.join(app.getPath('userData'), 'homecards-config.json')
@@ -123,6 +136,21 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('hc:exists', async (_event, p) => fs.existsSync(p))
+
+  // 只量字节数：更新包 20MB，读进内存再传过去毫无意义
+  ipcMain.handle('hc:fileSize', async (_event, p) => {
+    try {
+      return fs.statSync(p).size
+    } catch {
+      return 0
+    }
+  })
+
+  /**
+   * 局域网更新分发（0.5.6）：电脑端不自动安装 —— 运行中的 exe 换不掉，
+   * 交给用户在资源管理器里自己关掉再装。手机端走原生 installApk。
+   */
+  ipcMain.handle('hc:installApk', async () => ({ launched: false, needsPermission: false, message: '电脑端请手动运行安装包' }))
 
   ipcMain.handle('hc:remove', async (_event, p) => {
     try {

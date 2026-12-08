@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('homeCardsAPI', {
   write: (p, data) => ipcRenderer.invoke('hc:write', p, data),
   append: (p, line) => ipcRenderer.invoke('hc:append', p, line),
   exists: (p) => ipcRenderer.invoke('hc:exists', p),
+  fileSize: (p) => ipcRenderer.invoke('hc:fileSize', p),
+  installApk: (p) => ipcRenderer.invoke('hc:installApk', p),
   remove: (p) => ipcRenderer.invoke('hc:remove', p),
   readBinary: (p) => ipcRenderer.invoke('hc:readBinary', p),
   readMany: (paths) => ipcRenderer.invoke('hc:readMany', paths),

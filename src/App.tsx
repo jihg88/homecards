@@ -43,6 +43,7 @@ import WordImportPanel, { type WordRow, type ImportItem } from './ui/WordImportP
 import PackDialog from './ui/PackDialog'
 import ProgressPanel from './ui/ProgressPanel'
 import AICardsPanel from './ui/AICardsPanel'
+import { checkUpdate, installUpdate, type UpdateStatus } from './storage/updates'
 import type { CardDraft } from './core/ai'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
 import {
@@ -1212,6 +1213,50 @@ export default function App() {
     } catch { /* 写失败不打断界面，下次保存设置时会重写 */ }
   }
 
+  /* ===== 局域网更新分发（0.5.6）=====
+     不连 GitHub：家长把新包放进知识库 updates/，Syncthing 同步到各端，
+     这里查到有新版本就在顶栏亮一个按钮，手机上点一下直接调系统安装器。 */
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
+  const [updateChecking, setUpdateChecking] = useState(false)
+  const [updateInstalling, setUpdateInstalling] = useState(false)
+  const [updateMsg, setUpdateMsg] = useState('')
+
+  const runCheckUpdate = useCallback(async (silent: boolean) => {
+    const root = await storage.getVaultPath()
+    if (!root) return
+    setUpdateChecking(true)
+    if (!silent) setUpdateMsg('')
+    try {
+      const st = await checkUpdate(storage, root, { version: APP_VERSION }, { platform: IS_ANDROID ? 'android' : 'desktop' })
+      setUpdateStatus(st)
+      if (!silent) {
+        setUpdateMsg(st.hasUpdate ? `发现新版本 v${st.manifest?.version}` : st.error ? st.error : '已是最新版本')
+      }
+    } catch (e) {
+      setUpdateStatus(null)
+      if (!silent) setUpdateMsg(`检查失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setUpdateChecking(false)
+    }
+  }, [storage])
+
+  // 每次装完库/同步完刷新时静默查一次：没有 updates/ 目录就什么也不会发生
+  useEffect(() => { void runCheckUpdate(true) }, [runCheckUpdate, vaultPath, data?.cards.length])
+
+  const doInstallUpdate = async () => {
+    if (!updateStatus) return
+    setUpdateInstalling(true)
+    setUpdateMsg('')
+    try {
+      const r = await installUpdate(updateStatus, IS_ANDROID ? 'android' : 'desktop')
+      setUpdateMsg(r.message)
+    } catch (e) {
+      setUpdateMsg(`安装失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setUpdateInstalling(false)
+    }
+  }
+
   /** AI 连接参数改一下立刻生效，不整库重读 */
   const saveAISetting = async (ai: AISetting) => {
     if (!vaultPath || !data) return
@@ -1453,6 +1498,11 @@ export default function App() {
         )}
         <div className="spacer" />
         <div className="topbar-secondary">
+          {updateStatus?.hasUpdate && (
+            <button className="btn sm accent" title="知识库里放了新版本安装包（updates/）" onClick={() => setSettingsOpen(true)}>
+              🆕 v{updateStatus.manifest?.version}
+            </button>
+          )}
           <button className="btn sm" title="学习足迹：打卡日历、目标与徽章" onClick={() => setProgressOpen(true)}>🏅 足迹</button>
           <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置</button>
           <button className="btn sm desktop-only" onClick={() => setUserOpen(true)}>
@@ -1708,6 +1758,12 @@ export default function App() {
           deviceLabel={deviceLabel}
           devices={devices}
           onRenameDevice={(l) => { void doRenameDevice(l) }}
+          update={updateStatus}
+          updateChecking={updateChecking}
+          updateInstalling={updateInstalling}
+          updateMsg={updateMsg}
+          onCheckUpdate={() => { void runCheckUpdate(false) }}
+          onInstallUpdate={() => { void doInstallUpdate() }}
           onOpenUsers={() => { setSettingsOpen(false); setUserOpen(true) }}
           onOpenSync={() => { setSettingsOpen(false); setSyncOpen(true) }}
           onOpenPack={() => { setSettingsOpen(false); setPackOpen(true) }}

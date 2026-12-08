@@ -9,6 +9,8 @@ export interface VaultStorage {
   remove(path: string): Promise<void>
   readBinary(path: string): Promise<string> // base64
   writeBinary(path: string, base64: string): Promise<void>
+  /** 只取文件字节数，不读内容（判断更新包是否同步完、有多大） */
+  fileSize?(path: string): Promise<number>
   /** 批量读文本：手机上一次桥接往返读一个文件太慢，卡片目录可整批读回（缺失的键直接不出现在结果里） */
   readMany?(paths: string[]): Promise<Record<string, string>>
   selectVault(): Promise<string | null>
@@ -30,6 +32,7 @@ export interface HomeCardsAPI {
   remove(path: string): Promise<void>
   readBinary(path: string): Promise<string>
   writeBinary(path: string, base64: string): Promise<void>
+  fileSize?(path: string): Promise<number>
   readMany?(paths: string[]): Promise<Record<string, string>>
   openFolder(path: string): Promise<void>
   httpJson?(url: string): Promise<string>
@@ -55,6 +58,8 @@ export interface HomeCardsAPI {
   listDownloads?(): Promise<{ files: { name: string; path: string; size: number }[] }>
   /** 手机端：用系统浏览器打开链接 */
   openUrl?(url: string): Promise<void>
+  /** 手机端：安装知识库 updates/ 里的新版本包（走系统安装器，用户要点确认） */
+  installApk?(path: string): Promise<{ launched: boolean; needsPermission?: boolean }>
   /** 手机端：安装内置的 Syncthing-Fork（打包在 APK 里，不依赖外网） */
   installSyncApp?(): Promise<{ installed: boolean; needsPermission: boolean; launched?: boolean }>
   /** 原生发 HTTP（绕过 CORS；桌面走主进程，手机走 OkHttp/URLConnection）。AI 制卡台的模型请求走这里 */
@@ -103,6 +108,11 @@ class ElectronStorage implements VaultStorage {
   remove(path: string) { return this.api().remove(path) }
   readBinary(path: string) { return this.api().readBinary(path) }
   writeBinary(path: string, base64: string) { return this.api().writeBinary(path, base64) }
+  async fileSize(path: string): Promise<number> {
+    const api = this.api()
+    if (!api.fileSize) return 0
+    return api.fileSize(path)
+  }
   async readMany(paths: string[]): Promise<Record<string, string>> {
     const api = this.api()
     if (api.readMany) return api.readMany(paths)
@@ -178,6 +188,10 @@ class BrowserStorage implements VaultStorage {
 
   async readBinary(path: string): Promise<string> { return this.read(path) }
   async writeBinary(path: string, base64: string): Promise<void> { return this.write(path, base64) }
+  async fileSize(path: string): Promise<number> {
+    const v = localStorage.getItem(`hc:${path}`)
+    return v ? v.length : 0
+  }
   async readMany(paths: string[]): Promise<Record<string, string>> {
     const out: Record<string, string> = {}
     for (const p of paths) { const v = localStorage.getItem(`hc:${p}`); if (v !== null) out[p] = v }

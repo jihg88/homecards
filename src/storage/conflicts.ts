@@ -20,30 +20,38 @@ export interface ConflictItem {
   path: string
 }
 
-/** 扫描整个库里所有冲突副本（卡片 / 素材 / 复习记录 / 用户状态 / 根目录） */
+/**
+ * 扫描整个库里的冲突副本。
+ *
+ * 0.5.6 起改成**递归**扫描（层数上限 3）：0.5.4 把配置拆成了
+ * `users/<uid>/deck/bind/<分区>.json`、`deck/daily/<设备>.json` 这种三层结构，
+ * 原来只手扫 `users/<uid>/` 一层，深处的冲突副本一个都看不见 ——
+ * 用户会觉得"冲突文件还在，但清理按钮说没有"。
+ */
+export const MAX_SCAN_DEPTH = 3
+
 export async function listConflicts(storage: VaultStorage, root: string): Promise<ConflictItem[]> {
   const out: ConflictItem[] = []
-  const scan = async (dir: string) => {
+  const walk = async (dir: string, depth: number) => {
     let names: string[] = []
     try {
       names = await storage.list(join(root, dir))
     } catch {
-      return // 目录不存在，跳过
+      return // 目录不存在 / 没有权限，跳过
     }
     for (const n of names) {
-      if (isConflictName(n)) out.push({ dir, name: n, path: join(root, dir, n) })
+      if (isConflictName(n)) {
+        out.push({ dir, name: n, path: join(root, dir, n) })
+        continue
+      }
+      // 素材目录不递归：里面是图片音频，不会有冲突副本以外的东西要扫，递归只会拖慢
+      if (dir === 'assets' || depth >= MAX_SCAN_DEPTH) continue
+      // 没有扩展名的一律当目录试一次；storage.list 失败就自然跳过
+      if (n.includes('.')) continue
+      await walk(dir ? `${dir}/${n}` : n, depth + 1)
     }
   }
-  for (const dir of ['', 'cards', 'assets', 'reviews', 'sync']) await scan(dir)
-  try {
-    const users = await storage.list(join(root, 'users'))
-    for (const uid of users) {
-      if (isConflictName(uid) || uid === '_trash') continue
-      await scan(join('users', uid))
-    }
-  } catch {
-    /* 还没有 users 目录 */
-  }
+  await walk('', 0)
   return out
 }
 

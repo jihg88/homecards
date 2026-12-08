@@ -477,6 +477,77 @@ public class VaultPlugin extends Plugin {
         call.resolve(o);
     }
 
+    /** 只返回字节数，不把 20MB 的安装包读成 base64 传过去 */
+    @PluginMethod
+    public void fileSize(PluginCall call) {
+        if (!check(call)) return;
+        String p = call.getString("path");
+        JSObject o = new JSObject();
+        long size = 0;
+        try {
+            if (p != null) {
+                File f = file(p);
+                if (f.exists()) size = f.length();
+            }
+        } catch (Exception ignored) {
+        }
+        o.put("size", size);
+        call.resolve(o);
+    }
+
+    /**
+     * 局域网更新分发：安装知识库里 updates/ 下的新版本包。
+     * 思路与 installSyncApp 一致 —— FileProvider 只能分享 file_paths.xml 里登记的目录，
+     * 所以先复制进 cacheDir 再交给系统安装器。用户在系统安装器上还是要手动点「继续安装」，
+     * vivo/OPPO 这类 ROM 会拦掉任何程序化的确认点击。
+     */
+    @PluginMethod
+    public void installApk(PluginCall call) {
+        JSObject o = new JSObject();
+        try {
+            if (!check(call)) return;
+            String p = call.getString("path");
+            if (p == null || p.isEmpty()) { call.reject("缺少 path"); return; }
+            File src = file(p);
+            if (!src.exists()) { call.reject("安装包不存在：" + p + "（可能还没同步完）"); return; }
+            // 正常包 15MB 以上；太小说明 Syncthing 只同步了一部分
+            if (src.length() < 1024 * 1024) { call.reject("安装包不完整（" + (src.length() / 1024) + "KB），等同步完成再试"); return; }
+
+            android.content.Context ctx = getContext();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.getPackageManager().canRequestPackageInstalls()) {
+                try {
+                    Intent s = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.getPackageName()));
+                    s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(s);
+                } catch (Exception ignored) {
+                }
+                o.put("launched", false);
+                o.put("needsPermission", true);
+                call.resolve(o);
+                return;
+            }
+
+            File out = new File(ctx.getCacheDir(), "update.apk");
+            try (FileInputStream in = new FileInputStream(src); FileOutputStream fos = new FileOutputStream(out)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+            }
+
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", out);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+
+            o.put("launched", true);
+            o.put("needsPermission", false);
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("启动安装失败: " + e.getMessage());
+        }
+    }
+
     @PluginMethod
     public void remove(PluginCall call) {
         if (!check(call)) return;

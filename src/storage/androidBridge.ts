@@ -18,6 +18,8 @@ interface VaultPlugin {
   write(o: { path: string; data: string }): Promise<void>
   append(o: { path: string; line: string }): Promise<void>
   exists(o: { path: string }): Promise<{ exists: boolean }>
+  fileSize(o: { path: string }): Promise<{ size: number }>
+  installApk(o: { path: string }): Promise<{ launched: boolean; needsPermission?: boolean }>
   remove(o: { path: string }): Promise<void>
   readBinary(o: { path: string }): Promise<{ value: string }>
   writeBinary(o: { path: string; base64: string }): Promise<void>
@@ -47,6 +49,8 @@ function install(): void {
     write: async (path, data) => { await V.write({ path, data }) },
     append: async (path, line) => { await V.append({ path, line }) },
     exists: async (path) => (await V.exists({ path })).exists,
+    fileSize: async (path) => (await V.fileSize({ path })).size,
+    installApk: async (path) => V.installApk({ path }),
     remove: async (path) => { await V.remove({ path }) },
     readBinary: async (path) => (await V.readBinary({ path })).value,
     writeBinary: async (path, base64) => { await V.writeBinary({ path, base64 }) },
