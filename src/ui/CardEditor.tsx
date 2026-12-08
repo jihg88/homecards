@@ -230,7 +230,7 @@ export default function CardEditor({ card, tree, noteTypes, assetUrls, onSave, o
               onFocusField={() => setActiveField(field)}
               placeholder={
                 noteType?.id === 'cloze' ? '输入文字，选中关键词后点工具栏「｛｛挖空｝｝」插入遮挡标记…'
-                : noteType?.id === 'recite' ? '输入全文（古诗词/段落），复习时自动随机遮挡部分句子…'
+                : noteType?.id === 'recite' ? '输入全文（古诗词/段落），复习时自动随机遮挡部分句子。首行写标题（如「静夜思 · 李白」）会被认出来，片段练习时显示为篇名…'
                 : field === 'front' ? '在这里输入题目…' : ''
               }
               onInsertImage={() => fileRef.current?.click()}

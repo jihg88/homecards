@@ -205,6 +205,22 @@ export const DEFAULT_ANKI_SETTING: AnkiSetting = {
   apiKey: '',
 }
 
+/**
+ * 片段练习（0.6.1）：全文背诵卡按句切成片段，出「补下句 / 补上句」的选择题。
+ * 每句是独立的统计键（`cardId#序号`），进度只记在个人目录里，不改原卡的 sched。
+ */
+export interface ClipSetting {
+  enabled: boolean
+  direction: 'both' | 'next' | 'prev'   // 两种交替 / 只补下句 / 只补上句
+  seconds: number         // 每题限时秒数，0 = 不限时
+  sessionLimit: number      // 每轮最多练多少句
+  perDeck: number         // 同一首每轮最多练几句
+}
+
+export const DEFAULT_CLIPS: ClipSetting = {
+  enabled: true, direction: 'both', seconds: 12, sessionLimit: 30, perDeck: 6,
+}
+
 export interface Settings {
   version: number
   favoriteSyncsReview: boolean // 收藏时自动加入背诵牌组
@@ -218,6 +234,7 @@ export interface Settings {
   fun?: FunSetting             // 打卡与趣味化
   ai?: AISetting               // AI 制卡台的模型连接（0.5.5）
   anki?: AnkiSetting           // 从本机 Anki 导入的连接（0.6.0）
+  clips?: ClipSetting           // 古诗词片段练习（0.6.1）
 }
 
 /**
@@ -266,6 +283,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fun: DEFAULT_FUN,
   ai: DEFAULT_AI,
   anki: DEFAULT_ANKI_SETTING,
+  clips: DEFAULT_CLIPS,
 }
 
 export interface ReviewLog {

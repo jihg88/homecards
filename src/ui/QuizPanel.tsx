@@ -1,10 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import type { QuizQuestion, QuizOutcome } from '../core/quiz'
+import type { QuizOutcome } from '../core/quiz'
 import { plainText, spellCorrect } from '../core/quiz'
 import { useHotkeys } from './useHotkeys'
 
+/**
+ * 面板只要能渲染出来的最小结构。
+ * 单词快测传 core/quiz 的 QuizQuestion（含 ipa / example），片段题传 core/clips 的 ClipQuestion
+ * （kind 是 'next'/'prev'，只影响标签文案，标签由 label 覆盖）。
+ */
+export interface QuizPanelQuestion {
+  kind: string
+  prompt: string
+  ipa?: string
+  choices?: string[]
+  answerIndex?: number
+  answer: string
+  example?: string
+}
+
 interface Props {
-  question: QuizQuestion
+  question: QuizPanelQuestion
   seconds: number
   onAnswer: (outcome: QuizOutcome) => void
   onReplay: () => void
@@ -14,10 +29,12 @@ interface Props {
   /** 常规记忆快测的角落小按钮；临时复习不用（那边已有过/掌握） */
   onForget?: () => void
   onMaster?: () => void
+  /** 左上角题型标签的覆盖文案（片段练习用「补下句/补上句」，不走单词题型） */
+  label?: string
 }
 
 /** 限时快测：选完立即判定，短暂展示正确答案/例句后交给调用方评分翻页 */
-export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAudio, replayOnAnswer, onForget, onMaster }: Props) {
+export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAudio, replayOnAnswer, onForget, onMaster, label }: Props) {
   const [left, setLeft] = useState(seconds)
   const [picked, setPicked] = useState<number | null>(null)
   const [typed, setTyped] = useState('')
@@ -72,7 +89,7 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
     finish(spellCorrect(typed, question.answer) ? 'correct' : 'wrong')
   }
 
-  const kindLabel = question.kind === 'spell' ? '拼写' : question.kind === 'en2cn' ? '英 → 中' : '中 → 英'
+  const kindLabel = label ?? (question.kind === 'spell' ? '拼写' : question.kind === 'en2cn' ? '英 → 中' : '中 → 英')
   const urgent = !outcome && seconds > 0 && left <= 3
 
   // 桌面端：A~D 选答案，判定后 Enter 继续。

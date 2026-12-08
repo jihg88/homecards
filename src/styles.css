@@ -958,3 +958,21 @@ img { max-width: 100%; }
 .anki-model .import-row { gap: 10px 18px; }
 .anki-model .field-label { font-weight: 400; font-size: 12px; }
 .anki-missing { color: #b91c1c; font-size: 12px; }
+
+/* —— 古诗词片段练习（0.6.1）—— */
+.clips { padding: 0 4px 24px; }
+.clips .review-head { margin-bottom: 8px; }
+.clip-decks { display: flex; flex-direction: column; gap: 8px; }
+.clip-deck {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+}
+.clip-deck-main { flex: 1; min-width: 160px; }
+.clip-deck-main b { font-size: 15px; }
+.clip-deck-meta { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.clip-deck-meta .clip-due { color: #b45309; }
+.clip-dots { display: flex; gap: 4px; flex-wrap: wrap; max-width: 260px; }
+.clip-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--border); }
+.clip-dot.learning { background: #f59e0b; }
+.clip-dot.done { background: #10b981; }
+.clips-finish .finish-card { max-width: 640px; margin: 0 auto; }

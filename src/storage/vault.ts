@@ -1,6 +1,6 @@
 // vault 读写助手：初始化、加载、保存
 import type { Card, NoteTypes, ReviewLog, Settings, Tree } from '../core/model'
-import { DEFAULT_AI, DEFAULT_ANKI_SETTING, DEFAULT_AUTO_SWAP, DEFAULT_FUN, DEFAULT_QUIZ, DEFAULT_SETTINGS, defaultSched } from '../core/model'
+import { DEFAULT_AI, DEFAULT_ANKI_SETTING, DEFAULT_AUTO_SWAP, DEFAULT_CLIPS, DEFAULT_FUN, DEFAULT_QUIZ, DEFAULT_SETTINGS, defaultSched } from '../core/model'
 import { join, type VaultStorage } from './VaultStorage'
 import {
   appendUserReview, dropUserCardState, loadUserReviewLogs, loadUserStates, migrateDefaultUser, saveUserCardState,
@@ -305,6 +305,7 @@ export async function loadSettings(storage: VaultStorage, root: string): Promise
       fun: { ...DEFAULT_FUN, ...(raw.fun ?? {}) },
       ai: { ...DEFAULT_AI, ...(raw.ai ?? {}) },
       anki: { ...DEFAULT_ANKI_SETTING, ...(raw.anki ?? {}) },
+      clips: { ...DEFAULT_CLIPS, ...(raw.clips ?? {}) },
       autoSwap: { ...DEFAULT_AUTO_SWAP, ...(raw.autoSwap ?? {}) },
     }
   } catch {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Card, ReviewLog, Settings } from '../core/model'
-import { DEFAULT_AI, DEFAULT_QUIZ, RATING_LABELS, todayStr } from '../core/model'
+import { DEFAULT_AI, DEFAULT_CLIPS, DEFAULT_QUIZ, RATING_LABELS, todayStr } from '../core/model'
 import type { AISetting } from '../core/model'
 import { testConnection } from '../core/llm'
 import type { UpdateStatus } from '../storage/updates'
@@ -339,6 +339,52 @@ export default function SettingsPanel({
                         onChange={(e) => setDraft({ ...draft, quiz: { ...(draft.quiz ?? DEFAULT_QUIZ), spelling: e.target.checked } })} />拼写输入（进阶）</label>
                     </div>
                   )}
+                </div>
+              </div>
+              <div className="settings-row">
+                <div style={{ width: '100%' }}>
+                  <label className="field-label">古诗词片段练习（全文背诵卡）</label>
+                  <div className="desc" style={{ marginBottom: 8 }}>
+                    把「全文背诵」卡按句切成片段，出「补下句 / 补上句」的选择题。每句单独记进度，
+                    和学习方案里的复习计划互不影响——不想要就关掉，卡片列表里的「📜 片段练习」入口会一起隐藏。
+                  </div>
+                  <label className="checkbox">
+                    <input type="checkbox" checked={draft.clips?.enabled ?? DEFAULT_CLIPS.enabled}
+                      onChange={(e) => setDraft({ ...draft, clips: { ...(draft.clips ?? DEFAULT_CLIPS), enabled: e.target.checked } })} />
+                    启用片段练习入口
+                  </label>
+                  <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+                    <div>
+                      <div className="desc" style={{ marginBottom: 4 }}>提问方向</div>
+                      <select
+                        value={draft.clips?.direction ?? DEFAULT_CLIPS.direction}
+                        onChange={(e) => setDraft({ ...draft, clips: { ...(draft.clips ?? DEFAULT_CLIPS), direction: e.target.value as 'both' | 'next' | 'prev' } })}
+                        style={{ padding: 6 }}
+                      >
+                        <option value="both">两种交替（推荐）</option>
+                        <option value="next">只练补下句</option>
+                        <option value="prev">只练补上句</option>
+                      </select>
+                    </div>
+                    <div>
+                      <div className="desc" style={{ marginBottom: 4 }}>每题限时（秒，0=不限）</div>
+                      <input type="number" min="0" max="120" value={draft.clips?.seconds ?? DEFAULT_CLIPS.seconds}
+                        onChange={(e) => setDraft({ ...draft, clips: { ...(draft.clips ?? DEFAULT_CLIPS), seconds: Math.max(0, Number(e.target.value) || 0) } })}
+                        style={{ padding: 6, width: 80 }} />
+                    </div>
+                    <div>
+                      <div className="desc" style={{ marginBottom: 4 }}>每轮最多（句）</div>
+                      <input type="number" min="1" max="200" value={draft.clips?.sessionLimit ?? DEFAULT_CLIPS.sessionLimit}
+                        onChange={(e) => setDraft({ ...draft, clips: { ...(draft.clips ?? DEFAULT_CLIPS), sessionLimit: Math.max(1, Math.min(200, Number(e.target.value) || 1)) } })}
+                        style={{ padding: 6, width: 80 }} />
+                    </div>
+                    <div>
+                      <div className="desc" style={{ marginBottom: 4 }}>同一首最多（句）</div>
+                      <input type="number" min="1" max="50" value={draft.clips?.perDeck ?? DEFAULT_CLIPS.perDeck}
+                        onChange={(e) => setDraft({ ...draft, clips: { ...(draft.clips ?? DEFAULT_CLIPS), perDeck: Math.max(1, Math.min(50, Number(e.target.value) || 1)) } })}
+                        style={{ padding: 6, width: 80 }} />
+                    </div>
+                  </div>
                 </div>
               </div>
               {!isAndroid && (

@@ -14,6 +14,9 @@ interface Props {
   onReorder?: (partitionId: string, orderedIds: string[]) => void
   hasQuickSession?: boolean
   onResumeQuick?: () => void
+  /** 当前范围内可切片段的「全文背诵」卡数量；0 就不显示入口 */
+  clipCount?: number
+  onOpenClips?: () => void
   tree: Tree
   assetUrls: Record<string, string>
   /** 把"这一屏真正要画的卡片"报给上层，由它按需读取图片/音频（7000 张卡不能全量 base64） */
@@ -106,7 +109,7 @@ function ReviewIcon({ on }: { on: boolean }) {
 export default function CardList({
   cards, allCards, tree, assetUrls, onNeedAssets, title, scopeLabel, onClearScope,
   onOpen, onToggleFavorite, onToggleReview, onEdit, onDelete, onBatchFavorite, onBatchReview, onBatchTag, onBatchDelete,
-  sortMode = 'manual', onSortMode, onReorder, hasQuickSession, onResumeQuick,
+  sortMode = 'manual', onSortMode, onReorder, hasQuickSession, onResumeQuick, clipCount = 0, onOpenClips,
 }: Props) {
   const dialog = useDialog()
   const [batch, setBatch] = useState(false)
@@ -211,6 +214,11 @@ export default function CardList({
         )}
         {hasQuickSession && onResumeQuick && (
           <button className="btn sm" title="继续上次未完成的临时复习" onClick={onResumeQuick}>▶ 继续临时复习</button>
+        )}
+        {clipCount > 0 && onOpenClips && (
+          <button className="btn sm" title="古诗词片段练习：把全文背诵卡按句切开练「补下句 / 补上句」" onClick={onOpenClips}>
+            📜 片段练习（{clipCount}）
+          </button>
         )}
         <button className="btn sm" onClick={() => { setBatch(!batch); setChecked(new Set()) }}>{batch ? '退出批量' : '批量操作'}</button>
       </div>

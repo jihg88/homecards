@@ -178,7 +178,11 @@ export default function MobileCapture({ tree, noteTypes, lastPartition, onSave, 
           </p>
         )}
         {type === 'recite' && (
-          <p className="hint" style={{ marginBottom: 12 }}>全文背诵：输入古诗词或段落，复习时自动按句随机遮挡（无需手动标记）。</p>
+          <p className="hint" style={{ marginBottom: 12 }}>
+            全文背诵：输入古诗词或段落，复习时自动按句随机遮挡（无需手动标记）。
+            <b>一行一句</b>（或直接按标点连着写）就行，首行写标题（如「静夜思 · 李白」）后，
+            卡片列表里会出现「📜 片段练习」，可以把每句单独练「补下句 / 补上句」。
+          </p>
         )}
         {type === 'word' && (
           <div className="word-tools">

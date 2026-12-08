@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AISetting, Card, DeckOption, FunSetting, QuickMode, Rating, ReviewLog, Settings, TreeNode } from './core/model'
+import type { AISetting, Card, DeckOption, FunSetting, QuickMode, Rating, ReviewLog, Sched, Settings, TreeNode } from './core/model'
 import { DEFAULT_AI, DEFAULT_ANKI_SETTING, addDays, defaultSched, makeCard, todayStr, uid } from './core/model'
 import { cardsInBranch, cardsInScope, descendantsOf, partitionRankMap } from './core/filter'
 import { dailyStats, localDateOf, streakInfo } from './core/progress'
@@ -44,6 +44,10 @@ import PackDialog from './ui/PackDialog'
 import ProgressPanel from './ui/ProgressPanel'
 import AICardsPanel from './ui/AICardsPanel'
 import AnkiImportDialog from './ui/AnkiImportDialog'
+import ClipPracticeView from './ui/ClipPracticeView'
+import { appendClipProgress, dropClipProgressOfCard, loadClipProgress } from './storage/clips'
+import type { ClipProgress } from './core/clips'
+import { splitClips } from './core/clips'
 import { checkUpdate, installUpdate, type UpdateStatus } from './storage/updates'
 import type { CardDraft } from './core/ai'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
@@ -51,7 +55,7 @@ import {
   addUser, currentUser, listUsers, removeUser, renameUser, switchUser, bulkResetUserSched,
 } from './storage/users'
 
-type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile' | 'memory' | 'ai'
+type View = 'browse' | 'editor' | 'review' | 'quick' | 'mobile' | 'memory' | 'ai' | 'clips'
 
 export default function App() {
   const dialog = useDialog()
@@ -81,6 +85,8 @@ export default function App() {
   /** 快测干扰项候选：优先本次分区的单词卡，不足时全库补齐 */
   const [quizPool, setQuizPool] = useState<Card[]>([])
   const [quickRestore, setQuickRestore] = useState(false)
+  /** 片段练习的每句进度（users/<uid>/clips/），与卡片 sched 完全隔离 */
+  const [clipProgress, setClipProgress] = useState<ClipProgress>({})
   const [reviewKey, setReviewKey] = useState(0)
   const [toast, setToast] = useState('')
   const [loading, setLoading] = useState(true)
@@ -188,12 +194,14 @@ export default function App() {
   const reload = useCallback(async (root: string, uidToUse = userId): Promise<VaultData> => {
     const d = await loadVault(storage, root, uidToUse)    // 不再整库加载资源：7000 张单词卡 / 500 张题图时，全量 base64 一次能把手机内存打满。
     // 现在只按"屏幕上看得到的那几张"按需加载（见 ensureAssets），已加载的保留不重复读。
-    const [reviewLogs, ds, shared, devs] = await Promise.all([
+    const [reviewLogs, ds, shared, devs, clips] = await Promise.all([
       loadReviewLogs(storage, root, uidToUse),
       loadDeckState(storage, root, uidToUse, deviceId),
       loadDeckDefaults(storage, root),
       loadDevices(storage, root),
+      loadClipProgress(storage, root, uidToUse),
     ])
+    setClipProgress(clips)
     setDevices(devs)
     // 登记本机：名字/平台变了或超过一天没记才真正写盘，避免每次刷新都让 Syncthing 重传
     const seen = devs[deviceId]
@@ -477,6 +485,26 @@ export default function App() {
     const others = list.filter((c) => c.partition !== selectedNode).sort(byManual)
     return [...direct, ...others]
   }, [visibleCards, cardSort, selectedNode, data, partitionRank])
+
+  /**
+   * 当前范围内能切片段的卡：只有「全文背诵」牌型，且至少切得出 2 句。
+   * 只算这一类，所以 7000 张卡的库里也是几十张的量级，不必担心每次渲染的开销。
+   */
+  const clipCards = useMemo(
+    () => sortedVisible.filter((c) => c.type === 'recite' && splitClips(c.front).clips.length >= 2),
+    [sortedVisible],
+  )
+
+  /** 片段评分落盘：只写 users/<uid>/clips/，原卡的 sched 一动不动 */
+  const saveClipEntries = useCallback(async (entries: Array<{ id: string; sched: Sched }>) => {
+    if (!vaultPath || !entries.length) return
+    await appendClipProgress(storage, vaultPath, userId, deviceId, entries)
+    setClipProgress((prev) => {
+      const next = { ...prev }
+      for (const e of entries) next[e.id] = e.sched
+      return next
+    })
+  }, [storage, vaultPath, userId, deviceId])
 
   const doSelectNode = (id: string | null) => {
     setSelectedNode(id)
@@ -780,7 +808,11 @@ export default function App() {
 
   const batchDelete = async (cards: Card[]) => {
     if (!vaultPath) return
-    for (const c of cards) await deleteCard(storage, vaultPath, c.id, userId, deviceId)
+    for (const c of cards) {
+      await deleteCard(storage, vaultPath, c.id, userId, deviceId)
+      // 全文背诵卡删了，它的每句进度（users/<uid>/clips/）也一并标记删除
+      if (c.type === 'recite') await dropClipProgressOfCard(storage, vaultPath, userId, deviceId, c.id)
+    }
     await reload(vaultPath)
     notify(`已删除 ${cards.length} 张`)
   }
@@ -1589,6 +1621,8 @@ export default function App() {
               onReorder={saveCardOrder}
               hasQuickSession={Boolean(loadQuickSession())}
               onResumeQuick={resumeQuickReview}
+              clipCount={(data.settings.clips?.enabled ?? true) ? clipCards.length : 0}
+              onOpenClips={() => navigate('clips')}
               tree={data.tree}
               assetUrls={assetUrls}
               onNeedAssets={ensureAssets}
@@ -1602,6 +1636,7 @@ export default function App() {
               onDelete={async (c) => {
                 try {
                   await deleteCard(storage, vaultPath, c.id, userId, deviceId)
+                  if (c.type === 'recite') await dropClipProgressOfCard(storage, vaultPath, userId, deviceId, c.id)
                   await reload(vaultPath)
                   notify('卡片已删除')
                 } catch (e) {
@@ -1654,6 +1689,16 @@ export default function App() {
           )}
           {view === 'quick' && (
             <QuickReviewView cards={quickCards} assetUrls={assetUrls} onNeedAssets={ensureAssets} onExit={goBack} restore={quickRestore} autoSwap={data.settings.autoSwap} quickMode={quickMode} quiz={data.settings.quiz} />
+          )}
+          {view === 'clips' && (
+            <ClipPracticeView
+              cards={clipCards}
+              progress={clipProgress}
+              setting={data.settings.clips}
+              optionForCard={optionForCard}
+              onSave={saveClipEntries}
+              onExit={goBack}
+            />
           )}
           {view === 'ai' && (
             <AICardsPanel
