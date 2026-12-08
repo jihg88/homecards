@@ -40,41 +40,7 @@ jobs:
           files: release/*.exe
           generate_release_notes: true
           append_body: true
-
-  build-android:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Setup JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Sync Capacitor
-        run: npx cap sync android
-
-      - name: Build Android APK
-        working-directory: android
-        run: .\gradlew assembleDebug --no-daemon --console=plain
-
-      - name: Upload APK to Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: android/app/build/outputs/apk/debug/app-debug.apk
-          append_body: true
+  # build-android 已移除（2026-12-08）：
+  # CI 打的 assembleDebug 用的是 CI 机器临时生成的 debug.keystore，和本项目 release 签名不是同一把 key，
+  # 装到手机上会签名冲突、装不上；而且它会把 app-debug.apk 混进 release 产物列表。
+  # 安卓包统一在本地用 android/keystore/homecards-release.jks 打 release 后手工上传。
