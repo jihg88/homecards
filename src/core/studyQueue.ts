@@ -6,7 +6,12 @@ import { dailyCountOf, effectiveLimits, effectiveOption, isDeckPaused, shareRoot
 
 export interface DeckStats { newCount: number; learningCount: number; reviewCount: number; total: number; paused: boolean }
 
-interface QueueOpts { today?: string; shared?: DeckDefaults }
+interface QueueOpts {
+  today?: string
+  shared?: DeckDefaults
+  /** 不受每日上限（「加练一轮」用）：新卡与到期复习全部取出，但学习中的卡照常带上 */
+  unlimited?: boolean
+}
 
 const isNew = (c: Card) => c.sched.reps === 0
 const isLearning = (c: Card) => c.sched.reps > 0 && c.sched.interval === 0
@@ -78,8 +83,8 @@ export function buildQueue(
     const lim = effectiveLimits(state, tree, root, today, shared)
     const cnt = dailyCountOf(state, root)
     const t = taken.get(root) ?? { new: 0, review: 0 }
-    const remNew = Math.max(0, lim.dailyNew - cnt.new - t.new)
-    const remReview = Math.max(0, lim.dailyReview - cnt.review - t.review)
+    const remNew = opts.unlimited ? Number.MAX_SAFE_INTEGER : Math.max(0, lim.dailyNew - cnt.new - t.new)
+    const remReview = opts.unlimited ? Number.MAX_SAFE_INTEGER : Math.max(0, lim.dailyReview - cnt.review - t.review)
     const opt = effectiveOption(state, tree, deckId, shared)
 
     const lrn = deckCards.filter(isLearning).sort(byManual)

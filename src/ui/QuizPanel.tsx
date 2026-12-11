@@ -16,6 +16,8 @@ export interface QuizPanelQuestion {
   answerIndex?: number
   answer: string
   example?: string
+  /** 题面即答案（听写），不渲染 prompt */
+  hidePrompt?: boolean
 }
 
 interface Props {
@@ -39,8 +41,14 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
   const [picked, setPicked] = useState<number | null>(null)
   const [typed, setTyped] = useState('')
   const [outcome, setOutcome] = useState<QuizOutcome | null>(null)
+  /** 听写题的提示开关：音标 / 中文默认都藏着，想不起来再点开 */
+  const [hintIpa, setHintIpa] = useState(false)
+  const [hintCn, setHintCn] = useState(false)
   const done = useRef(false)
   const fired = useRef(false)
+  const autoTyped = useRef(false)
+
+  const isSpell = question.kind === 'spell'
 
   const finish = (o: QuizOutcome) => {
     if (done.current) return
@@ -70,10 +78,12 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
 
   // 判定后短暂停留，给一次"看正确答案"的机会；
   // 中→英题面刚才故意没播英文，这里补播一次（手动点喇叭仍随时可用）。
+  // 听写题答错要多留一点时间看清完整单词。
   useEffect(() => {
     if (!outcome) return
-    if (replayOnAnswer && question.kind === 'cn2en' && hasAudio) onReplay()
-    const t = window.setTimeout(() => fire(outcome), 1200)
+    if (replayOnAnswer && (question.kind === 'cn2en' || isSpell) && hasAudio) onReplay()
+    const dwell = outcome === 'wrong' ? (isSpell ? 2200 : 1800) : (isSpell ? 1300 : 1050)
+    const t = window.setTimeout(() => fire(outcome), dwell)
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outcome])
@@ -89,7 +99,17 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
     finish(spellCorrect(typed, question.answer) ? 'correct' : 'wrong')
   }
 
-  const kindLabel = label ?? (question.kind === 'spell' ? '拼写' : question.kind === 'en2cn' ? '英 → 中' : '中 → 英')
+  /** 听写：拼对了就自动过关，不用再按「确定」 */
+  const onType = (v: string) => {
+    setTyped(v)
+    if (outcome || autoTyped.current) return
+    if (v.trim() && spellCorrect(v, question.answer)) {
+      autoTyped.current = true
+      window.setTimeout(() => finish('correct'), 180)
+    }
+  }
+
+  const kindLabel = label ?? (isSpell ? '🔊 听写' : question.kind === 'en2cn' ? '英 → 中' : '中 → 英')
   const urgent = !outcome && seconds > 0 && left <= 3
 
   // 桌面端：A~D 选答案，判定后 Enter 继续。
@@ -97,14 +117,14 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
   useHotkeys([
     ...(outcome
       ? [{ key: 'enter', inInput: true, run: () => fire(outcome) }]
-      : question.kind === 'spell' ? [] : ['a', 'b', 'c', 'd'].map((k, i) => ({
+      : isSpell ? [] : ['a', 'b', 'c', 'd'].map((k, i) => ({
         key: k,
         run: () => { if ((question.choices ?? []).length > i) choose(i) },
       }))),
   ])
 
   return (
-    <div className={`quiz-panel ${outcome ?? ''}`}>
+    <div className={`quiz-panel ${outcome ?? ''} ${isSpell ? 'spell-mode' : ''}`}>
       <div className="quiz-top">
         <span className="quiz-kind">{kindLabel}</span>
         <div className="spacer" />
@@ -113,20 +133,61 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
         {outcome && <span className={`quiz-mark ${outcome}`}>{outcome === 'correct' ? '✓ 正确' : '✗ 答错'}</span>}
       </div>
 
-      <div className="quiz-prompt">{question.prompt}</div>
-      {question.ipa && <div className="quiz-ipa">/{plainText(question.ipa).replace(/^\/|\/$/g, '')}/</div>}
+      {!question.hidePrompt && <div className="quiz-prompt">{question.prompt}</div>}
+      {question.ipa && !isSpell && <div className="quiz-ipa">/{plainText(question.ipa).replace(/^\/|\/$/g, '')}/</div>}
 
-      {question.kind === 'spell' ? (
-        <div className="quiz-spell">
-          <input
-            autoFocus
-            value={typed}
-            disabled={Boolean(outcome)}
-            placeholder="输入英文单词"
-            onChange={(e) => setTyped(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') submitSpell() }}
-          />
-          <button className="btn primary" disabled={Boolean(outcome)} onClick={submitSpell}>确定</button>
+      {isSpell ? (
+        <div className="quiz-dictation">
+          <button
+            className={`dictation-play ${outcome ? 'done' : ''}`}
+            onClick={onReplay}
+            disabled={!hasAudio || Boolean(outcome)}
+            title={hasAudio ? '重播读音' : '这张卡没有音频'}
+          >
+            🔊
+          </button>
+          <div className="dictation-tip">{hasAudio ? '听读音，拼出这个单词' : '这张卡没有音频，可按中文提示拼写'}</div>
+
+          <div className="dictation-hints">
+            {question.ipa && (
+              <button className={`quiz-mini ${hintIpa ? 'on' : ''}`} onClick={() => setHintIpa((v) => !v)} disabled={Boolean(outcome)}>
+                {hintIpa ? <span className="hint-ipa">/{plainText(question.ipa).replace(/^\/|\/$/g, '')}/</span> : '提示音标'}
+              </button>
+            )}
+            {question.example && (
+              <button className={`quiz-mini ${hintCn ? 'on' : ''}`} onClick={() => setHintCn((v) => !v)} disabled={Boolean(outcome)}>
+                {hintCn ? <span className="hint-cn">{question.example}</span> : '提示中文'}
+              </button>
+            )}
+          </div>
+
+          <div className="quiz-spell">
+            <input
+              autoFocus
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={typed}
+              disabled={Boolean(outcome)}
+              placeholder="输入英文单词"
+              onChange={(e) => onType(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') submitSpell() }}
+            />
+            <button className="btn primary" disabled={Boolean(outcome)} onClick={submitSpell}>确定</button>
+          </div>
+
+          {/* 判定后直接摊开整张卡：音标 / 英文 / 中文 */}
+          {outcome && (
+            <div className="dictation-full">
+              {question.ipa && <div className="dictation-ipa">/{plainText(question.ipa).replace(/^\/|\/$/g, '')}/</div>}
+              <div className={`dictation-word ${outcome}`}>{question.answer}</div>
+              {question.example && <div className="dictation-cn">{question.example}</div>}
+              {outcome === 'wrong' && typed.trim() && (
+                <div className="dictation-typed">你写的是：{typed.trim()}</div>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="quiz-choices">
@@ -144,7 +205,7 @@ export default function QuizPanel({ question, seconds, onAnswer, onReplay, hasAu
         </div>
       )}
 
-      {outcome === 'wrong' && (
+      {outcome === 'wrong' && !isSpell && (
         <div className="quiz-explain">
           <div>正确答案：<b>{question.answer}</b></div>
           {question.example && <div className="quiz-example">{question.example}</div>}

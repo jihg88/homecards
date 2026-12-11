@@ -36,13 +36,15 @@ interface Props {
   updateMsg?: string
   onCheckUpdate?: () => void
   onInstallUpdate?: () => void
+  /** 重新看一遍分步教程（0.6.2） */
+  onOpenTutorial?: () => void
 }
 
 export default function SettingsPanel({
   settings, logs, cards, onSaveSettings, onClose,
   userName, vaultPath, isAndroid, onOpenUsers, onOpenSync, onOpenPack, onCopyPath, onReload, version = '—',
   deviceId, deviceLabel, devices, onRenameDevice,
-  update, updateChecking, updateInstalling, updateMsg, onCheckUpdate, onInstallUpdate,
+  update, updateChecking, updateInstalling, updateMsg, onCheckUpdate, onInstallUpdate, onOpenTutorial,
 }: Props) {
   const [tab, setTab] = useState<'settings' | 'stats'>('settings')
   const [draft, setDraft] = useState<Settings>({ ...settings })
@@ -232,6 +234,13 @@ export default function SettingsPanel({
                     <option value="browse">📖 预览模式</option>
                     <option value="memory">🧠 记忆模式</option>
                   </select>
+                </div>
+              </div>
+              <div className="settings-row">
+                <div>
+                  <label className="checkbox">使用教程</label>
+                  <div className="desc">分步带你把主页走一遍：模式切换、制卡、分区、每日上限、开始学习、复习页、设置里都有什么。</div>
+                  <button className="btn sm" style={{ marginTop: 8 }} onClick={() => onOpenTutorial?.()}>📖 重新看一遍教程</button>
                 </div>
               </div>
               <div className="settings-row">

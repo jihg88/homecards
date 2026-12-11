@@ -36,6 +36,10 @@ interface Props {
   streak?: number
   /** 今天已经学过的卡片 id（不含本轮）：完成页的今日目标要和历史去重 */
   todayCardIds?: string[]
+  /** 今日任务已清空时的「不受上限加练」入口 */
+  onPractice?: () => void
+  /** 空白页的说明文案（记忆模式区分「今日已完成」和「没有可学的卡」） */
+  emptyNote?: string
 }
 
 const RATINGS: Rating[] = ['pass', 'uncertain', 'sure', 'mastered']
@@ -46,6 +50,7 @@ const CONFETTI = ['#f59e0b', '#ef4444', '#10b981', '#3b82f6', '#f97316', '#a855f
 export default function ReviewView({
   queue: initialQueue, assetUrls, onNeedAssets, onRate, onExit, onEdit, onOpenDetail, memoryMode,
   optionForCard, autoSwap, quiz, quizPool, fun, todayCards = 0, streak = 0, todayCardIds = [],
+  onPractice, emptyNote,
 }: Props) {
   /**
    * 会话队列是动态的：答完仍在学习阶段（interval === 0）的卡会被追加到队尾，
@@ -71,13 +76,37 @@ export default function ReviewView({
   // 这张卡此刻是否走快测：新学/学习中（含复习答错降级）是快测，毕业后的到期复习是闪卡
   const inReview = Boolean(card && card.sched.reps > 0 && card.sched.interval > 0)
   const isQuiz = Boolean(card && useQuiz(card, quiz, inReview))
-  const question = isQuiz && card
-    ? makeQuestion(card, quizPool ?? [], inReview ? pickKind(card, quiz) : pickNewKind(card, quiz))
-    : null
+
+  /**
+   * 出题要打乱整个词库来凑干扰项，700 张词的库在手机上每次重渲染做一遍就是几十毫秒。
+   * 用 useMemo 钉住：只有换卡 / 换题型 / 卡片本身变了才重算。
+   */
+  const cardId = card?.id
+  const cardReps = card?.sched.reps
+  const cardStep = card?.sched.learningStep
+  const cardUpdated = card?.updated
+  const question = useMemo(() => {
+    if (!card || !isQuiz) return null
+    let kind = inReview ? pickKind(card, quiz) : pickNewKind(card, quiz)
+    // 听写只给声音：这张卡压根没有音频就退回复习「看中文选英文」，不然孩子无从下手
+    if (kind === 'spell' && !card.transform?.audio) kind = 'cn2en'
+    return makeQuestion(card, quizPool ?? [], kind)
+    // card 对象每评一次就换新引用，用具体字段代替它做依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardId, cardReps, cardStep, cardUpdated, index, isQuiz, inReview, quiz, quizPool])
+
   const quizSeconds = inReview ? (quiz?.reviewSeconds ?? 5) : (quiz?.newSeconds ?? 10)
 
-  // 只预读当前这一张（下一张点评分时再读），避免复习一开始就把整个队列的音频/图片都读进内存
-  useEffect(() => { if (card) onNeedAssets?.([card]) }, [card, onNeedAssets])
+  /**
+   * 预读资源：除了当前这张，再把后面两张的图和音频提前读进内存。
+   * 换卡那一帧就不用等磁盘 I/O（图片解码+base64 读盘在手机上是切卡卡顿的主因）。
+   * ensureAssets 内部按路径去重，重复调用不会重复读。
+   */
+  useEffect(() => {
+    if (!card) return
+    const ahead = [card, queue[index + 1], queue[index + 2]].filter(Boolean) as Card[]
+    onNeedAssets?.(ahead)
+  }, [card, index, queue, onNeedAssets])
 
   // 自动正反交换：复习若干次后按概率交换（音频绑定正面字母面，交换后不自动播）
   const swapped = useMemo(() => (card ? shouldAutoSwap(card, autoSwap) : false), [card, autoSwap])
@@ -85,10 +114,26 @@ export default function ReviewView({
   // 单词卡发音：正常显示英文面时自动播；交换后只在翻出英文（显示背面）时自动播
   // index 参与去重：同一张卡本轮再次出现时也要重新自动播放
   // 快测「中→英」题面是中文：此时不当成"英文面已露出"，不自动播；
-  // QuizPanel 在判定后会补播一次。其他情况（含英→中/拼写）照旧。
+  // QuizPanel 在判定后会补播一次。听写题恰恰要"只给声音"，所以照常自动播。
+  // 其他情况（含英→中）照旧。
   const audioRevealed = question?.kind === 'cn2en' ? true : showBack
+  const audioSrc = resolveAudio(card?.transform?.audio, assetUrls)
+  const hasAudio = Boolean(audioSrc)
   const playAudio = useWordAudio(card, assetUrls, swapped, audioRevealed, index)
-  const hasAudio = Boolean(resolveAudio(card?.transform?.audio, assetUrls))
+
+  /**
+   * 卡片两面只在「换卡 / 翻面 / 交换」时重算。
+   * 以前每次重渲染都过两遍 resolveHtml + 挖空正则，图片多时手机上一卡一卡的。
+   */
+  const faces = useMemo(() => {
+    if (!card) return { front: '', back: '' }
+    const srcSide: 'front' | 'back' = swapped ? 'back' : 'front'
+    const otherSide: 'front' | 'back' = swapped ? 'front' : 'back'
+    return {
+      front: renderFace((card[srcSide] as string) || '', card, 'front', showBack, assetUrls),
+      back: renderFace((card[otherSide] as string) || '', card, 'back', showBack, assetUrls),
+    }
+  }, [card, swapped, showBack, assetUrls])
 
   /**
    * 桌面端快捷键（0.5.4）：空格翻面、1~4 评分、A 发音、E 编辑、Esc 结束。
@@ -111,7 +156,14 @@ export default function ReviewView({
     return (
       <div className="review">
         <div className="content-head"><span className="crumb">常规复习</span><div className="spacer" /><button className="btn" onClick={onExit}>返回</button></div>
-        <div className="empty">当前范围内没有需要学习的卡片。<br />先订阅分区或加入新卡吧。</div>
+        <div className="empty review-empty">
+          <b>{emptyNote ?? '当前范围内没有需要学习的卡片。'}</b>
+          <span className="hint">按学习方案算，今天这个范围内的新卡与到期复习都已经处理完了。明天到期会自动出现在这里。</span>
+          <div className="review-empty-actions">
+            {onPractice && <button className="btn primary" onClick={onPractice}>加练一轮（不受每日上限）</button>}
+            <button className="btn" onClick={onExit}>返回</button>
+          </div>
+        </div>
       </div>
     )
   }
@@ -155,7 +207,10 @@ export default function ReviewView({
               </div>
             </div>
           )}
-          <button className="btn primary" onClick={onExit}>返回浏览</button>
+          <div className="finish-actions">
+            <button className="btn primary" onClick={onExit}>返回浏览</button>
+            {onPractice && <button className="btn" onClick={onPractice}>再练一轮</button>}
+          </div>
         </div>
       </div>
     )
@@ -163,12 +218,6 @@ export default function ReviewView({
 
   // 挖空/全文背诵是"自我包含"的卡：只需正面，显示背面仅揭示答案
   const selfContained = card.type === 'cloze' || card.type === 'recite'
-
-  const faceHtml = (side: 'front' | 'back') => {
-    // 交换后：正面显示原背面、背面显示原正面（仅正反牌型，挖空/背诵/涂鸦不参与）
-    const srcSide: 'front' | 'back' = swapped ? (side === 'front' ? 'back' : 'front') : side
-    return { __html: renderFace((card[srcSide] as string) || '', card, side, showBack, assetUrls) }
-  }
 
   /**
    * 评分必须等写入完成再翻页：以前是"点了就翻"，连点两下时两次写会重叠，
@@ -223,7 +272,7 @@ export default function ReviewView({
   const onQuizMaster = () => { void rate('mastered', true) }
 
   return (
-    <div className="review">
+    <div className="review review-live">
       <div className="review-head">
         <span className="crumb">{question ? '⚡ 快测' : memoryMode ? '记忆模式' : '常规复习'}</span>
         {fun?.enabled && combo >= 2 && <span className="combo-chip">⚡ 连对 {combo}</span>}
@@ -231,7 +280,7 @@ export default function ReviewView({
           剩 {remaining} 张 · 已答 {answered} 次{looped > 0 ? ` · 再现 ${looped}` : ''}
         </span>
         <div className="spacer" />
-        {resolveAudio(card.transform?.audio, assetUrls) && (
+        {hasAudio && (
           <button className="btn sm" title="重播发音" onClick={playAudio}>🔊 发音</button>
         )}
         {onOpenDetail && <button className="btn sm" onClick={() => onOpenDetail(card)}>卡片详情</button>}
@@ -239,66 +288,70 @@ export default function ReviewView({
         <button className="btn" onClick={onExit}>结束</button>
       </div>
       <div className="progress"><div style={{ width: `${(index / queue.length) * 100}%` }} /></div>
-      {question && (
-        <div className="review-quiz-wrap">
-          <QuizPanel
-            key={`${card.id}:${index}`}
-            question={question}
-            seconds={quizSeconds}
-            onAnswer={onQuizAnswer}
-            onReplay={playAudio}
-            hasAudio={Boolean(resolveAudio(card.transform?.audio, assetUrls))}
-            replayOnAnswer
-            onForget={onQuizForget}
-            onMaster={onQuizMaster}
-          />
-        </div>
-      )}
-      <div
-        className="review-card"
-        style={question ? { display: 'none' } : undefined}
-        onClick={(e) => {
-          const target = e.target as HTMLElement
-          if (target.tagName === 'IMG' && target.getAttribute('src')?.startsWith('data:') && !target.classList.contains('doodle-mask')) {
-            setLightbox(target.getAttribute('src'))
-          }
-        }}
-      >
-        <div className="face" dangerouslySetInnerHTML={faceHtml('front')} />
-        {resolveAudio(card.transform?.audio, assetUrls) && (
-          <button className="audio-btn" title="重播发音" onClick={(e) => { e.stopPropagation(); playAudio() }}>
-            <span className="audio-icon">🔊</span> 播放发音
-          </button>
-        )}
-        {/* 挖空/全文背诵只有正面：显示背面 = 原地揭示答案，不再另起一块 */}
-        {showBack && !selfContained && (
-          <>
-            <div className="face-divider" style={{ width: '100%' }} />
-            <div className="face" dangerouslySetInnerHTML={faceHtml('back')} />
-            {card.remark && <div className="remark" style={{ marginTop: 16, textAlign: 'left' }} dangerouslySetInnerHTML={{ __html: resolveHtml(card.remark, assetUrls) }} />}
-          </>
-        )}
-        {showBack && selfContained && card.remark && (
-          <div className="remark" style={{ marginTop: 16, textAlign: 'left' }} dangerouslySetInnerHTML={{ __html: resolveHtml(card.remark, assetUrls) }} />
-        )}
-      </div>
-      {question ? null : !showBack ? (
-        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
-          <button className="btn primary" style={{ padding: '10px 32px' }} onClick={() => setShowBack(true)} title="快捷键：空格">显示背面</button>
-        </div>
-      ) : (
-        <div className="review-actions">
-          {RATINGS.map((r, i) => (
-            <button key={r} className={`rate-btn ${r}`} onClick={() => void rate(r)} disabled={saving} title={`快捷键：${i + 1}`}>
-              <strong>{RATING_LABELS[r]}</strong>
-              <small>{ratingHint(r, card, optionForCard?.(card))}</small>
+      <div className="review-body">
+        {question ? (
+          <div className="review-quiz-wrap">
+            <QuizPanel
+              key={`${card.id}:${index}`}
+              question={question}
+              seconds={quizSeconds}
+              onAnswer={onQuizAnswer}
+              onReplay={playAudio}
+              hasAudio={hasAudio}
+              replayOnAnswer
+              onForget={onQuizForget}
+              onMaster={onQuizMaster}
+            />
+          </div>
+        ) : null}
+        <div
+          className="review-card"
+          key={`${card.id}:${index}`}
+          style={question ? { display: 'none' } : undefined}
+          onClick={(e) => {
+            const target = e.target as HTMLElement
+            if (target.tagName === 'IMG' && target.getAttribute('src')?.startsWith('data:') && !target.classList.contains('doodle-mask')) {
+              setLightbox(target.getAttribute('src'))
+            }
+          }}
+        >
+          <div className="face" dangerouslySetInnerHTML={{ __html: faces.front }} />
+          {hasAudio && (
+            <button className="audio-btn" title="重播发音" onClick={(e) => { e.stopPropagation(); playAudio() }}>
+              <span className="audio-icon">🔊</span> 播放发音
             </button>
-          ))}
+          )}
+          {/* 挖空/全文背诵只有正面：显示背面 = 原地揭示答案，不再另起一块 */}
+          {showBack && !selfContained && (
+            <>
+              <div className="face-divider" style={{ width: '100%' }} />
+              <div className="face" dangerouslySetInnerHTML={{ __html: faces.back }} />
+              {card.remark && <div className="remark" style={{ marginTop: 12, textAlign: 'left' }} dangerouslySetInnerHTML={{ __html: resolveHtml(card.remark, assetUrls) }} />}
+            </>
+          )}
+          {showBack && selfContained && card.remark && (
+            <div className="remark" style={{ marginTop: 12, textAlign: 'left' }} dangerouslySetInnerHTML={{ __html: resolveHtml(card.remark, assetUrls) }} />
+          )}
         </div>
-      )}
+        {/* 操作区固定在底部：卡片内容再长也只让卡片自己内部滚动，按钮永远够得着 */}
+        <div className="review-controls">
+          {question ? null : !showBack ? (
+            <button className="btn primary review-show-back" onClick={() => setShowBack(true)} title="快捷键：空格">显示背面</button>
+          ) : (
+            <div className="review-actions">
+              {RATINGS.map((r, i) => (
+                <button key={r} className={`rate-btn ${r}`} onClick={() => void rate(r)} disabled={saving} title={`快捷键：${i + 1}`}>
+                  <strong>{RATING_LABELS[r]}</strong>
+                  <small>{ratingHint(r, card, optionForCard?.(card))}</small>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
       {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
       {memoryMode && showBack && (
-        <p className="hint" style={{ textAlign: 'center', marginTop: 12 }}>
+        <p className="hint review-tip">
           学习中的卡会在本轮末尾再次出现，反复答到间隔 ≥1 天（或按「简单」）为止；
           间隔 ≥1 天的卡本轮不再出现。
         </p>

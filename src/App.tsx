@@ -29,6 +29,8 @@ import { loadSyncConfig, saveSyncConfig, triggerSync, probeService, resolveLocal
 import { usePullToSync } from './ui/usePullToSync'
 import { APP_VERSION } from './core/version'
 import type { UserInfo } from './storage/users'
+import { readUserStatesAsOf } from './storage/users'
+import { schedAtDayStart, dropTodayReviewLogs, startOfToday } from './storage/today'
 import type { DeckDefaults, DeckStateFile } from './storage/decks'
 import {
   loadDeckState, loadDeckDefaults, setCardOverride, setDeckPreset, clearDeckPreset, setDeckPaused,
@@ -48,6 +50,7 @@ import ClipPracticeView from './ui/ClipPracticeView'
 import { appendClipProgress, dropClipProgressOfCard, loadClipProgress } from './storage/clips'
 import type { ClipProgress } from './core/clips'
 import { splitClips } from './core/clips'
+import Tutorial, { tourSteps } from './ui/Tutorial'
 import { checkUpdate, installUpdate, type UpdateStatus } from './storage/updates'
 import type { CardDraft } from './core/ai'
 import { fetchAudioBase64, lookupWord } from './storage/dictionary'
@@ -107,6 +110,9 @@ export default function App() {
   const [optionsNode, setOptionsNode] = useState<TreeNode | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [packOpen, setPackOpen] = useState(false)
+  /* 分步教程（0.6.2）：首装自动进入；升级只问一次；设置里随时重看 */
+  const [tourOpen, setTourOpen] = useState(false)
+  const tourChecked = useRef(false)
   const [ankiOpen, setAnkiOpen] = useState(false)
   const [progressOpen, setProgressOpen] = useState(false)
   const [studyNode, setStudyNode] = useState<string | null>(null)
@@ -955,7 +961,23 @@ export default function App() {
     const wordCards = data.cards.filter((c) => c.inReview && (c.type === 'word' || c.type === 'phrase'))
     const local = wordCards.filter((c) => !nodeId || branch.has(c.id))
     setQuizPool(local.length >= 4 ? local : wordCards)
-    setReviewQueue(queue.length ? queue : cardsInBranch(data.cards, data.tree, nodeId).filter((c) => c.inReview))
+    // 今天没有到期的东西就进「今日已完成」页，绝不拿全部卡片兜底
+    // （以前这里 `queue.length ? queue : 全部卡片` 会让学完再点一次变成复习整个分区）
+    setReviewQueue(queue)
+    setReviewKey((k) => k + 1)
+    navigate('review')
+  }
+
+  /** 加练一轮：忽略每日上限，把该范围内的新卡与到期复习全取出来（明确由用户点按钮触发） */
+  const startMemoryPractice = (nodeId: string | null) => {
+    if (!data) return
+    setStudyNode(nodeId)
+    const { queue } = buildQueue(data.cards, data.tree, deckState, nodeId, { shared: deckDefaults, unlimited: true })
+    const branch = new Set(cardsInBranch(data.cards, data.tree, nodeId).map((c) => c.id))
+    const wordCards = data.cards.filter((c) => c.inReview && (c.type === 'word' || c.type === 'phrase'))
+    const local = wordCards.filter((c) => !nodeId || branch.has(c.id))
+    setQuizPool(local.length >= 4 ? local : wordCards)
+    setReviewQueue(queue)
     setReviewKey((k) => k + 1)
     navigate('review')
   }
@@ -1194,17 +1216,50 @@ export default function App() {
     notify(`已插入到第 ${at + 1} 位（共 ${without.length} 张）`)
   }
 
-  /** 清空该分区（含子分区）今日学习计数，不影响卡片进度 */
+  /**
+   * 清空该分区（含子分区）今日学习记录。
+   * 语义是「退回今天 00:00」：
+   *   - 今天动过的卡片恢复成今天开始时的 sched（今天才学的卡回到未学习）；
+   *   - 今日新学/复习计数清零（额度恢复）；
+   *   - 今天的复习日志删掉（打卡日历、目标环、连对统计一起回退）。
+   * 不动卡片正文、分区树、学习方案与手动排序。
+   */
   const clearTodayRecord = async (nodeId: string) => {
     if (!vaultPath || !data) return
-    const ok = await dialog.confirm('清空该分区（含子分区）今天的新学/复习计数？卡片本身的间隔与进度不变。', '清空今日记录')
+    const today = todayStr()
+    const cutoff = startOfToday()
+    const cards = cardsInBranch(data.cards, data.tree, nodeId)
+    const touchedCount = cards.filter((c) => c.sched.lastReviewed === today).length
+    const ok = await dialog.confirm(
+      `把该分区（含子分区）今天的学习记录退回到今天 00:00？\n\n`
+      + `· 今天评过分的 ${touchedCount} 张卡恢复成今天开始时的状态（今天才学的回到「未学习」）\n`
+      + `· 今日新学/复习计数清零，额度恢复\n`
+      + `· 今天的复习日志删除（打卡日历与目标环一起回退）\n\n`
+      + `没动过的卡、卡片正文、学习方案、手动排序都不受影响。`,
+      '清空今日记录',
+    )
     if (!ok) return
     const ids = descendantsOf(data.tree, nodeId)
     const pools = new Set<string>()
     for (const id of ids) pools.add(shareRoot(deckState, data.tree, id, deckDefaults))
+    // 1) 卡片状态回滚到今天开始（只动今天评过分的卡）
+    const back = await schedAtDayStart(storage, vaultPath, userId, cards, cutoff)
+    let restored = 0
+    for (const c of cards) {
+      const s = back.get(c.id)
+      if (!s) continue
+      if (JSON.stringify(s) === JSON.stringify(c.sched)) continue
+      // 只重置调度，保留 order / 正文 / 图片
+      await storage.write(join(vaultPath, 'cards', `${c.id}.json`), JSON.stringify({ ...c, sched: s }))
+      restored++
+    }
+    if (back.size) await bulkResetUserSched(storage, vaultPath, userId, Object.fromEntries(back))
+    // 2) 今日计数清零
     await clearDailyCounts(storage, vaultPath, userId, [...pools])
+    // 3) 今天的复习日志删掉
+    const dropped = await dropTodayReviewLogs(storage, vaultPath, userId, cutoff)
     await reload(vaultPath)
-    notify('已清空今日学习记录')
+    notify(`已回退今日记录：${restored} 张卡恢复、${dropped} 条复习日志删除`)
   }
 
   /** 把分区内所有卡片重置为未学习（进度、无需记忆标记、今日计数全部清除） */
@@ -1276,6 +1331,40 @@ export default function App() {
 
   // 每次装完库/同步完刷新时静默查一次：没有 updates/ 目录就什么也不会发生
   useEffect(() => { void runCheckUpdate(true) }, [runCheckUpdate, vaultPath, data?.cards.length])
+
+  /* ===== 分步教程（0.6.2）=====
+     首装（知识库里还没有卡）自动进入；老库升级只在版本变化后问一次；
+     两个入口都不影响后续从设置里重看。 */
+  const markTutorialSeen = async () => {
+    if (!vaultPath || !data) return
+    const next: Settings = { ...data.settings, tutorial: { seen: APP_VERSION } }
+    setData({ ...data, settings: next })
+    try { await saveSettings(storage, vaultPath, next) } catch { /* 写失败下次再问一次，不影响使用 */ }
+  }
+
+  const closeTour = (finished: boolean) => {
+    setTourOpen(false)
+    void markTutorialSeen()
+  }
+
+  useEffect(() => {
+    if (!data || !vaultPath || tourChecked.current) return
+    tourChecked.current = true
+    const seen = data.settings.tutorial?.seen
+    if (seen === APP_VERSION) return
+    if (!seen && data.cards.length === 0) { setTourOpen(true); return }
+    void (async () => {
+      const yes = await dialog.confirm(
+        seen
+          ? `这一版（v${APP_VERSION}）改了不少地方：卡片布局更紧凑、听写模式重做、学完不会再把整个分区复习一遍。\n要现在看一遍使用教程吗？（以后可在「⚙ 设置 → 使用教程」重看）`
+          : '要现在花一分钟看一下使用教程吗？（以后可在「⚙ 设置 → 使用教程」重看）',
+        '新手教程',
+      )
+      if (yes) setTourOpen(true)
+      else await markTutorialSeen()
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, vaultPath])
 
   const doInstallUpdate = async () => {
     if (!updateStatus) return
@@ -1507,7 +1596,7 @@ export default function App() {
           <button className="btn back-btn" title="返回上一页" onClick={goBack}>← 返回</button>
         )}
         {view !== 'memory' && (
-          <button className="btn menu-btn" title="展开/收起知识分区" onClick={() => setSidebarOpen((v) => !v)}>☰</button>
+          <button className="btn menu-btn" data-tour="tree-btn" title="展开/收起知识分区" onClick={() => setSidebarOpen((v) => !v)}>☰</button>
         )}
         <span className="logo">HomeCards <small>家庭卡片库</small></span>
         {storage.kind === 'browser' ? (
@@ -1539,7 +1628,7 @@ export default function App() {
             </button>
           )}
           <button className="btn sm" title="学习足迹：打卡日历、目标与徽章" onClick={() => setProgressOpen(true)}>🏅 足迹</button>
-          <button className="btn sm" onClick={() => setSettingsOpen(true)}>⚙ 设置</button>
+          <button className="btn sm" data-tour="settings" onClick={() => setSettingsOpen(true)}>⚙ 设置</button>
           <button className="btn sm desktop-only" onClick={() => setUserOpen(true)}>
             👤 {users.find((u) => u.id === userId)?.name ?? '用户'}
           </button>
@@ -1550,14 +1639,14 @@ export default function App() {
               {!IS_ANDROID && (
                 <button className="btn sm" title="AI 制卡台（Ctrl+G）：把材料拆成卡片，逐张校对再入库" onClick={() => navigate('ai')}>🤖 AI 制卡</button>
               )}
-              <button className="btn sm" onClick={() => navigate('mobile')}>＋ 制卡</button>
+              <button className="btn sm" data-tour="newcard" onClick={() => navigate('mobile')}>＋ 制卡</button>
             </>
           )}
         </div>
         {view !== 'memory' ? (
-          <button className="btn accent" onClick={() => { viewStack.current = []; setView('memory') }}>🧠 记忆模式</button>
+          <button className="btn accent" data-tour="mode" onClick={() => { viewStack.current = []; setView('memory') }}>🧠 记忆模式</button>
         ) : (
-          <button className="btn accent" onClick={() => { viewStack.current = []; setView('browse') }}>📖 预览模式</button>
+          <button className="btn accent" data-tour="mode" onClick={() => { viewStack.current = []; setView('browse') }}>📖 预览模式</button>
         )}
       </header>
 
@@ -1596,6 +1685,7 @@ export default function App() {
               deckState={deckState}
               deckDefaults={deckDefaults}
               onStudy={startMemoryStudy}
+              onPractice={startMemoryPractice}
               onToggleSubscribe={doToggleSubscribe}
               onOpenOptions={setOptionsNode}
               onTogglePause={doTogglePause}
@@ -1685,6 +1775,12 @@ export default function App() {
               todayCards={progress.todayCards}
               streak={progress.streak}
               todayCardIds={progress.todayIds}
+              onPractice={() => startMemoryPractice(studyNode)}
+              emptyNote={
+                studyNode
+                  ? `「${data.tree.nodes.find((n) => n.id === studyNode)?.name ?? '该分区'}」今天的学习任务已经完成了。`
+                  : '今天的学习任务已经全部完成了。'
+              }
             />
           )}
           {view === 'quick' && (
@@ -1812,6 +1908,7 @@ export default function App() {
           updateMsg={updateMsg}
           onCheckUpdate={() => { void runCheckUpdate(false) }}
           onInstallUpdate={() => { void doInstallUpdate() }}
+          onOpenTutorial={() => { setSettingsOpen(false); setTourOpen(true) }}
           onOpenUsers={() => { setSettingsOpen(false); setUserOpen(true) }}
           onOpenSync={() => { setSettingsOpen(false); setSyncOpen(true) }}
           onOpenPack={() => { setSettingsOpen(false); setPackOpen(true) }}
@@ -1825,6 +1922,12 @@ export default function App() {
           }}
         />
       )}
+      <Tutorial
+        open={tourOpen}
+        steps={tourSteps()}
+        onClose={closeTour}
+        onNeedView={(v) => { viewStack.current = []; setView(v) }}
+      />
       {packOpen && vaultPath && (
         <PackDialog
           tree={data.tree}

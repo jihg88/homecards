@@ -11,6 +11,8 @@ interface Props {
   deckState: DeckStateFile
   deckDefaults?: DeckDefaults
   onStudy: (nodeId: string | null) => void
+  /** 今日任务已清空时的「加练」：不受每日上限，把该分区的新卡与到期复习全取出来 */
+  onPractice: (nodeId: string | null) => void
   onToggleSubscribe: (nodeId: string, on: boolean) => void
   onOpenOptions: (node: TreeNode) => void
   onTogglePause: (nodeId: string) => void
@@ -20,8 +22,12 @@ const LS_KEY = 'hc:memoryExpanded'
 
 interface Row { node: TreeNode; depth: number; stat: DeckStats }
 
+/** 「今天还有没有活」：学习中 + 额度内的新卡 + 到期复习 */
+const dueOf = (s: DeckStats | undefined): number =>
+  s ? s.newCount + s.learningCount + s.reviewCount : 0
+
 export default function MemoryView({
-  tree, cards, deckState, deckDefaults, onStudy, onToggleSubscribe, onOpenOptions, onTogglePause,
+  tree, cards, deckState, deckDefaults, onStudy, onPractice, onToggleSubscribe, onOpenOptions, onTogglePause,
 }: Props) {
   const today = todayStr()
   const [expanded, setExpanded] = useState<Set<string>>(() => {
@@ -86,6 +92,8 @@ export default function MemoryView({
     <span className={`deck-badge ${cls}`} title={label}>{n}</span>
   )
 
+  const allDue = dueOf(allStat)
+
   return (
     <div className="memory-view">
       <div className="content-head">
@@ -102,18 +110,32 @@ export default function MemoryView({
         <span className="hint">新卡=还没学过（受各分区每日上限）；学习中=今天学过、还在当天短周期；复习=以前学过、今天到期</span>
       </div>
 
-      <div className="memory-quick">
+      <div className={`memory-quick ${allDue === 0 && allStat.total > 0 ? 'is-done' : ''}`}>
         <div className="quick-info">
-          <b>📚 快速学习</b>
-          <span className="hint">今日任务：新卡 {allStat.newCount} · 学习中 {allStat.learningCount} · 复习 {allStat.reviewCount}</span>
+          {allDue === 0 && allStat.total > 0 ? (
+            <>
+              <b>✅ 今日任务已完成</b>
+              <span className="hint">这个范围内今天没有到期的新卡或复习了。想多练可以「加练」，不受每日上限。</span>
+            </>
+          ) : (
+            <>
+              <b>📚 快速学习</b>
+              <span className="hint">今日任务：新卡 {allStat.newCount} · 学习中 {allStat.learningCount} · 复习 {allStat.reviewCount}</span>
+            </>
+          )}
         </div>
-        <button className="btn quick-study" disabled={allStat.total === 0} onClick={() => onStudy(null)}>⚡ 开始</button>
+        {allDue === 0 && allStat.total > 0 ? (
+          <button className="btn quick-study ghost" data-tour="memory-start" onClick={() => onPractice(null)}>加练一轮</button>
+        ) : (
+          <button className="btn quick-study" data-tour="memory-start" disabled={allDue === 0} onClick={() => onStudy(null)}>⚡ 开始</button>
+        )}
       </div>
 
       <div className="memory-tree">
         {rows.map(({ node, depth, stat }) => {
           const hasChildren = tree.nodes.some((n) => n.parent === node.id && subStates[n.id]?.effective)
           const paused = isDeckPaused(deckState, node.id)
+          const due = dueOf(stat)
           return (
             <div key={node.id} className={`memory-row ${stat.total === 0 ? 'faded' : ''}`} style={{ paddingLeft: 8 + depth * 20 }}>
               <button
@@ -124,15 +146,20 @@ export default function MemoryView({
               >
                 {hasChildren ? (expanded.has(node.id) ? '▼' : '▶') : '·'}
               </button>
-              <button className="mem-name" onClick={() => stat.total > 0 && onStudy(node.id)} title={paused ? '计划已暂停' : ''}>
+              <button className="mem-name" onClick={() => due > 0 && onStudy(node.id)} title={paused ? '计划已暂停' : ''}>
                 {node.name} {paused && <span className="paused-tag">暂停</span>}
+                {due === 0 && stat.total > 0 && !paused && <span className="done-tag">今日已完成</span>}
               </button>
               <span className="mem-stats">
                 {badge('新卡', stat.newCount, 'blue')}
                 {badge('学习中', stat.learningCount, 'red')}
                 {badge('复习', stat.reviewCount, 'green')}
               </span>
-              <button className="btn sm" disabled={stat.total === 0} onClick={() => onStudy(node.id)}>学习</button>
+              {due > 0 ? (
+                <button className="btn sm" onClick={() => onStudy(node.id)}>学习</button>
+              ) : (
+                <button className="btn sm ghost" disabled={stat.total === 0} onClick={() => onPractice(node.id)} title="不受每日上限，把新卡与到期复习全取出来">加练</button>
+              )}
               <button className="icon-btn" title="学习方案" onClick={() => onOpenOptions(node)}>⚙</button>
             </div>
           )

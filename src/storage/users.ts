@@ -136,6 +136,23 @@ async function readState(storage: VaultStorage, root: string, userId: string): P
   return { version: 1, t0: base.t0 ?? 0, cards }
 }
 
+/**
+ * 读到某个时间点为止的卡片状态（「清空今日记录」回滚用）：
+ * 只应用 t < cutoff 的流水条目，得到的就是 cutoff 那一刻的状态。
+ */
+export async function readUserStatesAsOf(
+  storage: VaultStorage, root: string, userId: string, cutoff: number,
+): Promise<Record<string, UserCardState>> {
+  const base = await readBase(storage, root, userId)
+  const entries = await readJournal(storage, root, userId, base.t0 ?? 0)
+  const cards: Record<string, UserCardState> = { ...base.cards }
+  for (const e of entries) {
+    if ((e.t ?? 0) >= cutoff) continue
+    applyEntry(cards, e)
+  }
+  return cards
+}
+
 /** 为新用户初始化全库状态：默认全部未收藏、未背诵、全新调度 */
 export async function initUserState(storage: VaultStorage, root: string, userId: string, cards: Card[]): Promise<void> {
   const existing = await readState(storage, root, userId)

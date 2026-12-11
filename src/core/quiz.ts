@@ -40,7 +40,9 @@ export interface QuizQuestion {
   choices?: string[]    // 四选一选项（已打乱）
   answerIndex?: number  // 正确选项下标
   answer: string        // 正确答案（拼写判定 / 解析展示）
-  example?: string      // 例句（答错时展示）
+  example?: string      // 例句 / 释义（答错时展示；听写题是中文释义）
+  /** 听写题：题面就是答案，必须藏起来（只放音 + 手动提示） */
+  hidePrompt?: boolean
 }
 
 function hashSeed(s: string): number {
@@ -79,11 +81,30 @@ export function useQuiz(card: Card, quiz: QuizSetting | undefined, inReview: boo
 }
 
 /**
- * 新学快测的固定 4 轮：英→中两次，再中→英两次。
+ * 新学快测的固定 4 轮：英→中两次，再中→英两次；开了「拼写/听写」时最后一轮换成听写。
  * 0.5.2 起常规记忆的新学用卡片自己的 learningStep 对齐，不再按本轮作答次数或 sched.reps 轮转。
- * 若用户只开启了一个方向，就四次都用那个方向；拼写仍只在旧路径/临时复习里用。
+ * 若用户只开启了一个方向，就四轮都用那个方向。
  */
-export const NEW_QUIZ_SEQUENCE: QuizKind[] = ['en2cn', 'en2cn', 'cn2en', 'cn2en']
+export function newSequence(q: QuizSetting | undefined): QuizKind[] {
+  const cfg = q ?? DEFAULT_QUIZ
+  const dirs: QuizKind[] = []
+  if (cfg.enToCn) dirs.push('en2cn')
+  if (cfg.cnToEn) dirs.push('cn2en')
+  if (!dirs.length) dirs.push('en2cn')
+  const seq: QuizKind[] = []
+  if (dirs.length === 1) {
+    // 只开一个方向：四轮都用它（不然两步就毕业，题量太少）
+    seq.push(dirs[0], dirs[0], dirs[0], dirs[0])
+  } else {
+    // 两个方向：同一方向连续两轮再换方向 —— 英→中 ×2，再中→英 ×2
+    for (const d of dirs) { seq.push(d, d) }
+  }
+  // 听写放在最后一轮：前面先靠选择题混个脸熟，最后一步再默写
+  if (cfg.spelling) seq[seq.length - 1] = 'spell'
+  return seq
+}
+
+export const NEW_QUIZ_SEQUENCE: QuizKind[] = newSequence(DEFAULT_QUIZ)
 
 /**
  * 新学快测题型：按卡片自身的「学习步骤」对齐，而不是本轮作答次数。
@@ -91,12 +112,9 @@ export const NEW_QUIZ_SEQUENCE: QuizKind[] = ['en2cn', 'en2cn', 'cn2en', 'cn2en'
  * 只开一个方向时全程用那个方向。
  */
 export function pickNewKind(card: Card, q: QuizSetting | undefined): QuizKind {
-  const cfg = q ?? DEFAULT_QUIZ
-  const enabled = NEW_QUIZ_SEQUENCE.filter((k) => (k === 'en2cn' ? cfg.enToCn : cfg.cnToEn))
-  if (!enabled.length) return 'en2cn'
-  if (enabled.length === 1) return enabled[0]
+  const seq = newSequence(q)
   const step = typeof card.sched.learningStep === 'number' ? card.sched.learningStep : 0
-  return enabled[Math.min(Math.max(0, step), enabled.length - 1)]
+  return seq[Math.min(Math.max(0, step), seq.length - 1)]
 }
 
 /** 到期复习（闪卡）/临时复习用：按复习次数稳定轮转，避免刷新就变 */
@@ -111,6 +129,13 @@ export function pickKind(card: Card, q: QuizSetting | undefined): QuizKind {
   return kinds[n % kinds.length]
 }
 
+/** 听写答案：从正面里剥掉音标/词性/中文注释，只留英文本身 */
+export function spellAnswerOf(front: string): string {
+  const s = plainText(front).replace(/\/[^/\n]{1,32}\//g, ' ')
+  const m = s.match(/[A-Za-z][A-Za-z'\u2019\-\s]*/)
+  return (m ? m[0] : s).trim() || plainText(front)
+}
+
 /**
  * 生成一道题。
  * @param pool 候选项来源（同分区词库优先，调用方已筛好）
@@ -122,7 +147,8 @@ export function makeQuestion(card: Card, pool: Card[], kind: QuizKind): QuizQues
   const ipa = ipaOf(card)
   if (kind === 'spell') {
     if (!front) return null
-    return { kind, prompt: front, ipa, answer: front, example: back }
+    // 听写：不给题面（题面就是答案），只放读音；中文释义留作「想不起来」时的提示
+    return { kind, prompt: '', ipa, answer: spellAnswerOf(card.front), example: back, hidePrompt: true }
   }
   const askEn = kind === 'en2cn'
   const prompt = askEn ? front : back

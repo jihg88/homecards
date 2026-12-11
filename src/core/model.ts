@@ -235,6 +235,12 @@ export interface Settings {
   ai?: AISetting               // AI 制卡台的模型连接（0.5.5）
   anki?: AnkiSetting           // 从本机 Anki 导入的连接（0.6.0）
   clips?: ClipSetting           // 古诗词片段练习（0.6.1）
+  tutorial?: TutorialSetting    // 分步教程的完成记录（0.6.2）
+}
+
+/** 教程进度：seen = 看完（或跳过）时的版本号；升级后版本不同就问一次要不要再看 */
+export interface TutorialSetting {
+  seen?: string
 }
 
 /**
@@ -284,6 +290,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ai: DEFAULT_AI,
   anki: DEFAULT_ANKI_SETTING,
   clips: DEFAULT_CLIPS,
+  // 注意：不写 tutorial —— 缺省就是「没看过」，首次安装靠它触发自动教程
 }
 
 export interface ReviewLog {
